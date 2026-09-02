@@ -420,15 +420,9 @@ function renderInstallments() {
     if (totalRows <= 15) ordered.forEach((group) => state.openMonths.add(group.key));
   }
 
-  // Sütun etiketleri yalnızca ilk açık grupta; her grupta tekrarlanınca
-  // tek satırlık aylarda başlık sayısı veri satırını geçiyor.
-  let headerUsed = false;
-
   els.installmentList.innerHTML = ordered
     .map((group) => {
       const isOpen = state.openMonths.has(group.key);
-      const withHeader = isOpen && !headerUsed;
-      if (withHeader) headerUsed = true;
       const open = group.items.filter(({ item }) => installmentStatus(item) !== "paid");
       const openSum = open.reduce((sum, { item }) => sum + installmentRemaining(item), 0);
       const late = group.items.some(({ item }) => installmentStatus(item) === "overdue");
@@ -438,46 +432,37 @@ function renderInstallments() {
         late ? `<span class="tag late">gecikmiş</span>` : "",
       ].join("");
 
-      // Kapalı ayların satırları hiç üretilmez: 100 öğrencide DOM şişmesin.
-      const body = isOpen
-        ? `<div class="group-body">
-             ${
-               withHeader
-                 ? `<div class="row list-head">
-                      <div>Öğrenci</div>
-                      <div class="right">Taksit</div>
-                      <div class="right">Ödenen</div>
-                      <div class="right">Kalan</div>
-                      <div>Durum</div>
-                      <div></div>
-                    </div>`
-                 : ""
-             }
-             ${group.items
-               .map(({ student, item }) => {
-                 const status = installmentStatus(item);
-                 const remaining = installmentRemaining(item);
-                 return `
-                   <div class="row">
-                     <div class="cell"><strong>${escapeHtml(student.name)}</strong></div>
-                     <div class="cell right"><div class="value">${currency(item.amount)}</div></div>
-                     <div class="cell right"><div class="value ${item.paidAmount ? "" : "muted"}">${currency(
-                   item.paidAmount
-                 )}</div></div>
-                     <div class="cell right"><div class="value ${remaining ? "" : "muted"}">${currency(
-                   remaining
-                 )}</div></div>
-                     <div class="cell"><span class="status ${status}">${statusLabel(status)}</span></div>
-                     <div class="cell right">
-                       <button class="small-button ${status === "paid" ? "" : "accent"}" type="button"
-                         data-action="pay-installment" data-student="${student.id}" data-installment="${item.id}"
-                         ${status === "paid" ? "disabled" : ""}>Ödeme al</button>
-                     </div>
-                   </div>`;
-               })
-               .join("")}
-           </div>`
-        : "";
+      const body = `<div class="group-body">
+        <div class="row list-head">
+          <div>Öğrenci</div>
+          <div class="right">Taksit</div>
+          <div class="right">Ödenen</div>
+          <div class="right">Kalan</div>
+          <div>Durum</div>
+          <div></div>
+        </div>
+        ${group.items
+          .map(({ student, item }) => {
+            const status = installmentStatus(item);
+            const remaining = installmentRemaining(item);
+            return `
+              <div class="row">
+                <div class="cell"><strong>${escapeHtml(student.name)}</strong></div>
+                <div class="cell right"><div class="value">${currency(item.amount)}</div></div>
+                <div class="cell right"><div class="value ${item.paidAmount ? "" : "muted"}">${currency(
+              item.paidAmount
+            )}</div></div>
+                <div class="cell right"><div class="value ${remaining ? "" : "muted"}">${currency(remaining)}</div></div>
+                <div class="cell"><span class="status ${status}">${statusLabel(status)}</span></div>
+                <div class="cell right">
+                  <button class="small-button ${status === "paid" ? "" : "accent"}" type="button"
+                    data-action="pay-installment" data-student="${student.id}" data-installment="${item.id}"
+                    ${status === "paid" ? "disabled" : ""}>Ödeme al</button>
+                </div>
+              </div>`;
+          })
+          .join("")}
+      </div>`;
 
       return `
         <details class="month-group ${late ? "late" : ""}" data-key="${group.key}" ${isOpen ? "open" : ""}>
@@ -502,7 +487,6 @@ function renderInstallments() {
       const key = Number(node.dataset.key);
       if (node.open) state.openMonths.add(key);
       else state.openMonths.delete(key);
-      renderInstallments();
     });
   });
 }
