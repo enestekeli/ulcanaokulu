@@ -1,23 +1,24 @@
-const monthNames = [
-  "Ocak",
-  "Şubat",
-  "Mart",
-  "Nisan",
-  "Mayıs",
-  "Haziran",
-  "Temmuz",
-  "Ağustos",
-  "Eylül",
-  "Ekim",
-  "Kasım",
-  "Aralık",
-];
-
 const storageKey = "ulc_tahsilat_v1";
 const receiptKey = "ulc_tahsilat_receipts_v1";
 const currentYear = new Date().getFullYear();
 const backupFormat = "ulc-tahsilat-backup";
 const backupVersion = 1;
+const {
+  uid,
+  monthNames,
+  buildInstallments,
+  installmentRemaining,
+  studentTotals,
+  unpaidInstallments,
+  installmentStatus,
+  studentStatus,
+  installmentLabel,
+  buildPaymentDistribution,
+  fileSafeName,
+  receiptFileBase,
+  nextReceiptNumber: getNextReceiptNumber,
+  createMockData,
+} = window.AppCore;
 
 const state = {
   students: load(storageKey, []),
@@ -124,36 +125,6 @@ function currency(value) {
   return `${numberFormat.format(Number(value || 0))} ₺`;
 }
 
-function uid(prefix) {
-  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-}
-
-function buildInstallments(totalFee, startMonth, count) {
-  const total = Number(totalFee);
-  const installmentCount = Number(count);
-  const base = Math.floor(total / installmentCount);
-  let remainder = total - base * installmentCount;
-
-  return Array.from({ length: installmentCount }, (_, index) => {
-    const rawMonth = Number(startMonth) + index;
-    const monthIndex = rawMonth % 12;
-    const dueYear = currentYear + Math.floor(rawMonth / 12);
-    const amount = base + (remainder > 0 ? 1 : 0);
-    remainder -= 1;
-    return {
-      id: uid("ins"),
-      monthIndex,
-      dueYear,
-      month: monthNames[monthIndex],
-      amount,
-      paidAmount: 0,
-      paidAt: null,
-      method: null,
-      note: "",
-    };
-  });
-}
-
 function normalizeData() {
   let changed = false;
   if (!Array.isArray(state.students)) state.students = [];
@@ -179,60 +150,16 @@ function normalizeData() {
   if (changed) persist();
 }
 
-function studentTotals(student) {
-  const paid = student.installments.reduce((sum, item) => sum + Number(item.paidAmount || 0), 0);
-  const total = Number(student.totalFee || 0);
-  return { total, paid, remaining: Math.max(total - paid, 0) };
-}
-
-function installmentRemaining(item) {
-  return Math.max(Number(item.amount || 0) - Number(item.paidAmount || 0), 0);
-}
-
 // Sayaç her yıl 0001'den başlar; makbuz numarası listedeki kayıt sayısına
 // değil, o yılın en büyük sırasına göre üretilir.
 function nextReceiptNumber() {
-  const prefix = `MKB-${new Date().getFullYear()}-`;
-  const last = state.receipts.reduce((max, receipt) => {
-    const number = String(receipt.number || "");
-    if (!number.startsWith(prefix)) return max;
-    const sequence = Number(number.slice(prefix.length));
-    return Number.isFinite(sequence) && sequence > max ? sequence : max;
-  }, 0);
-  return `${prefix}${String(last + 1).padStart(4, "0")}`;
-}
-
-function unpaidInstallments(student) {
-  return student.installments
-    .filter((item) => Number(item.paidAmount || 0) < Number(item.amount || 0))
-    .sort((a, b) => Number(a.dueYear) * 12 + Number(a.monthIndex) - (Number(b.dueYear) * 12 + Number(b.monthIndex)));
-}
-
-function installmentStatus(item) {
-  if (Number(item.paidAmount || 0) >= Number(item.amount || 0)) return "paid";
-  const now = new Date();
-  const dueMonthStart = new Date(Number(item.dueYear), Number(item.monthIndex), 1);
-  const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  // Vade ayı bitmeden gecikme sayılmaz: ekim taksiti 1 kasımda gecikir.
-  if (dueMonthStart < currentMonthStart) return "overdue";
-  return "open";
+  return getNextReceiptNumber(state.receipts);
 }
 
 function statusLabel(status) {
   if (status === "paid") return "Ödendi";
   if (status === "overdue") return "Gecikti";
   return "Açık";
-}
-
-function studentStatus(student) {
-  const totals = studentTotals(student);
-  if (totals.remaining === 0) return "paid";
-  if (student.installments.some((ins) => installmentStatus(ins) === "overdue")) return "overdue";
-  return "open";
-}
-
-function installmentLabel(item) {
-  return `${item.month} ${item.dueYear}`;
 }
 
 function render() {
@@ -754,22 +681,6 @@ async function savePayment(event) {
   saveReceiptPdf(receipt.id);
 }
 
-function buildPaymentDistribution(student, amount) {
-  let remainingPayment = Number(amount);
-  const lines = [];
-
-  for (const item of unpaidInstallments(student)) {
-    if (remainingPayment <= 0) break;
-    const amountForInstallment = Math.min(installmentRemaining(item), remainingPayment);
-    if (amountForInstallment > 0) {
-      lines.push({ item, amount: amountForInstallment });
-      remainingPayment -= amountForInstallment;
-    }
-  }
-
-  return lines;
-}
-
 function openBulkPaymentModal() {
   renderBulkStudentOptions();
   els.bulkPaymentForm.reset();
@@ -937,18 +848,6 @@ function receiptHtml(receipt) {
   `;
 }
 
-function fileSafeName(value) {
-  return String(value)
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function receiptFileBase(receipt) {
-  return fileSafeName(`${receipt.studentName}-${receipt.period || `${receipt.month}-${receipt.dueYear || ""}`}`).toLocaleLowerCase("tr-TR");
-}
-
 async function saveReceiptPdf(receiptId) {
   const receipt = state.receipts.find((item) => item.id === receiptId);
   if (!receipt) return;
@@ -1085,6 +984,33 @@ async function restoreData() {
   });
 }
 
+async function loadMockData() {
+  const approved = await window.tahsilatApi.confirm({
+    title: "Mock veri yüklenecek",
+    message: "Mevcut kayıtlar test verisiyle değiştirilsin mi?",
+    detail:
+      "Bu işlem ekrandaki öğrenci ve makbuz kayıtlarını mock kayıtlarla değiştirir. Gerçek veriniz varsa önce Veri > Yedek al ile yedek alın.",
+    confirmLabel: "Mock veri yükle",
+    danger: true,
+  });
+  if (!approved) return;
+
+  const mock = createMockData(currentYear);
+  state.students = mock.students;
+  state.receipts = mock.receipts;
+  state.studentStatusFilter = "all";
+  els.studentStatusFilter.value = "all";
+  state.openMonths = null;
+  normalizeData();
+  persist();
+  render();
+
+  await window.tahsilatApi.notify({
+    title: "Mock veri yüklendi",
+    message: `${state.students.length} öğrenci ve ${state.receipts.length} makbuz test için hazırlandı.`,
+  });
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -1112,6 +1038,7 @@ document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => 
 document.querySelector("#exportBtn").addEventListener("click", exportData);
 document.querySelector("#backupBtn").addEventListener("click", backupData);
 document.querySelector("#quickBackupBtn").addEventListener("click", backupData);
+document.querySelector("#mockDataBtn").addEventListener("click", loadMockData);
 document.querySelector("#restoreBtn").addEventListener("click", restoreData);
 document.querySelector("#backupFolderLink").addEventListener("click", () => window.tahsilatApi.revealBackups());
 els.studentForm.addEventListener("submit", saveStudent);

@@ -8,6 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node tests/core.test.js",
     "build": "electron-builder --win nsis portable",
     "build:portable": "electron-builder --win portable",
     "build:installer": "electron-builder --win nsis"
@@ -23,6 +24,7 @@
       "index.html",
       "styles.css",
       "app.js",
+      "app-core.js",
       "main.js",
       "preload.js",
       "build/icon.png"
