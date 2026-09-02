@@ -765,12 +765,16 @@ function fileSafeName(value) {
     .replace(/^-+|-+$/g, "");
 }
 
+function receiptFileBase(receipt) {
+  return fileSafeName(`${receipt.studentName}-${receipt.month}-${receipt.dueYear || ""}`).toLocaleLowerCase("tr-TR");
+}
+
 async function saveReceiptPdf(receiptId) {
   const receipt = state.receipts.find((item) => item.id === receiptId);
   if (!receipt) return;
 
   const html = receiptHtml(receipt);
-  const fileName = `${fileSafeName(receipt.number)}-${fileSafeName(receipt.studentName)}.pdf`;
+  const fileName = `${receiptFileBase(receipt)}.pdf`;
   const result = await window.tahsilatApi.saveReceiptPdf({ html, fileName });
   if (result?.error) {
     await window.tahsilatApi.notify({
@@ -787,7 +791,7 @@ async function saveReceiptWord(receiptId) {
   if (!receipt) return;
   await window.tahsilatApi.saveFile({
     content: `\ufeff${receiptHtml(receipt)}`,
-    fileName: `${fileSafeName(receipt.number)}-${fileSafeName(receipt.studentName)}.doc`,
+    fileName: `${receiptFileBase(receipt)}.doc`,
     title: "Makbuzu Word olarak kaydet",
     filters: [{ name: "Word belgesi", extensions: ["doc"] }],
   });
