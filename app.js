@@ -24,6 +24,7 @@ const state = {
   receipts: load(receiptKey, []),
   activeView: "students",
   search: "",
+  studentStatusFilter: "all",
   // Açık ay grupları. null ise render varsayılanı hesaplar (filtre değişince sıfırlanır).
   openMonths: null,
 };
@@ -39,6 +40,7 @@ const els = {
   collectionLabel: document.querySelector("#collectionLabel"),
   planPreview: document.querySelector("#planPreview"),
   dataMenu: document.querySelector("#dataMenu"),
+  backupStatus: document.querySelector("#backupStatus"),
   totalAmount: document.querySelector("#totalAmount"),
   paidAmount: document.querySelector("#paidAmount"),
   remainingAmount: document.querySelector("#remainingAmount"),
@@ -47,19 +49,24 @@ const els = {
   installmentList: document.querySelector("#installmentList"),
   receiptList: document.querySelector("#receiptList"),
   searchInput: document.querySelector("#searchInput"),
+  studentStatusFilter: document.querySelector("#studentStatusFilter"),
   paymentStudentFilter: document.querySelector("#paymentStudentFilter"),
   openOnlyFilter: document.querySelector("#openOnlyFilter"),
   studentModal: document.querySelector("#studentModal"),
   paymentModal: document.querySelector("#paymentModal"),
+  bulkPaymentModal: document.querySelector("#bulkPaymentModal"),
   monthsModal: document.querySelector("#monthsModal"),
   studentForm: document.querySelector("#studentForm"),
   paymentForm: document.querySelector("#paymentForm"),
+  bulkPaymentForm: document.querySelector("#bulkPaymentForm"),
   modalTitle: document.querySelector("#modalTitle"),
   monthsTitle: document.querySelector("#monthsTitle"),
   monthsSubtitle: document.querySelector("#monthsSubtitle"),
   monthsList: document.querySelector("#monthsList"),
   deleteStudentBtn: document.querySelector("#deleteStudentBtn"),
   paymentSummary: document.querySelector("#paymentSummary"),
+  bulkStudentId: document.querySelector("#bulkStudentId"),
+  bulkPaymentSummary: document.querySelector("#bulkPaymentSummary"),
 };
 
 function load(key, fallback) {
@@ -80,7 +87,19 @@ function persist() {
   // sessiz bir anlık yedek yazılır (yazma fırtınasını önlemek için gecikmeli).
   clearTimeout(autoBackupTimer);
   autoBackupTimer = setTimeout(() => {
-    window.tahsilatApi.autoBackup({ content: snapshot() }).catch(() => {});
+    window.tahsilatApi
+      .autoBackup({ content: snapshot() })
+      .then((result) => {
+        if (result?.ok) {
+          els.backupStatus.textContent = `Otomatik yedek güncellendi: ${new Date().toLocaleTimeString("tr-TR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}`;
+        }
+      })
+      .catch(() => {
+        els.backupStatus.textContent = "Otomatik yedek alınamadı. Veri menüsünden manuel yedek alın.";
+      });
   }, 1200);
 }
 
@@ -184,7 +203,9 @@ function nextReceiptNumber() {
 }
 
 function unpaidInstallments(student) {
-  return student.installments.filter((item) => Number(item.paidAmount || 0) < Number(item.amount || 0));
+  return student.installments
+    .filter((item) => Number(item.paidAmount || 0) < Number(item.amount || 0))
+    .sort((a, b) => Number(a.dueYear) * 12 + Number(a.monthIndex) - (Number(b.dueYear) * 12 + Number(b.monthIndex)));
 }
 
 function installmentStatus(item) {
@@ -201,6 +222,17 @@ function statusLabel(status) {
   if (status === "paid") return "Ödendi";
   if (status === "overdue") return "Gecikti";
   return "Açık";
+}
+
+function studentStatus(student) {
+  const totals = studentTotals(student);
+  if (totals.remaining === 0) return "paid";
+  if (student.installments.some((ins) => installmentStatus(ins) === "overdue")) return "overdue";
+  return "open";
+}
+
+function installmentLabel(item) {
+  return `${item.month} ${item.dueYear}`;
 }
 
 function render() {
@@ -253,7 +285,10 @@ function renderStudents() {
     const haystack = [student.name, student.motherName, student.motherPhone, student.fatherName, student.fatherPhone]
       .join(" ")
       .toLocaleLowerCase("tr-TR");
-    return haystack.includes(query);
+    if (!haystack.includes(query)) return false;
+    if (state.studentStatusFilter === "all") return true;
+    if (state.studentStatusFilter === "open") return studentTotals(student).remaining > 0;
+    return studentStatus(student) === state.studentStatusFilter;
   });
 
   if (!rows.length) {
@@ -277,8 +312,8 @@ function renderStudents() {
     .map((student) => {
       const totals = studentTotals(student);
       const openInstallments = unpaidInstallments(student);
-      const hasOverdue = student.installments.some((ins) => installmentStatus(ins) === "overdue");
-      const status = totals.remaining === 0 ? "paid" : hasOverdue ? "overdue" : "open";
+      const status = studentStatus(student);
+      const hasOverdue = status === "overdue";
 
       const count = student.installments.length;
       const paidCount = count - openInstallments.length;
@@ -367,6 +402,17 @@ function renderPaymentFilter() {
   ].join("");
   const stillExists = previous && state.students.some((student) => student.id === previous);
   els.paymentStudentFilter.value = stillExists ? previous : "all";
+  renderBulkStudentOptions();
+}
+
+function renderBulkStudentOptions() {
+  if (!els.bulkStudentId) return;
+  const previous = els.bulkStudentId.value;
+  const payable = state.students.filter((student) => studentTotals(student).remaining > 0);
+  els.bulkStudentId.innerHTML = payable.length
+    ? payable.map((student) => `<option value="${student.id}">${escapeHtml(student.name)}</option>`).join("")
+    : `<option value="">Borcu kalan öğrenci yok</option>`;
+  els.bulkStudentId.value = payable.some((student) => student.id === previous) ? previous : payable[0]?.id || "";
 }
 
 // Taksitler vade ayına göre gruplanır: ofiste iş bu sırayla yürüyor,
@@ -520,9 +566,9 @@ function renderReceipts() {
         <div class="row receipt-row">
           <div class="cell"><strong class="receipt-number">${escapeHtml(receipt.number)}</strong></div>
           <div class="cell"><strong>${escapeHtml(receipt.studentName)}</strong></div>
-          <div class="cell"><div class="value muted">${escapeHtml(receipt.month)} ${escapeHtml(
-          String(receipt.dueYear ?? "")
-        )}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(
+            receipt.period || `${receipt.month} ${String(receipt.dueYear ?? "")}`
+          )}</div></div>
           <div class="cell right"><div class="value">${currency(receipt.amount)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(receipt.method || "—")}</div></div>
           <div class="cell right"><div class="value muted">${escapeHtml(receipt.date)}</div></div>
@@ -693,10 +739,12 @@ async function savePayment(event) {
     studentName: student.name,
     month: installment.month,
     dueYear: installment.dueYear,
+    period: installmentLabel(installment),
     amount,
     method: installment.method,
     note: installment.note,
     date: new Date().toLocaleDateString("tr-TR"),
+    lineItems: [{ month: installment.month, dueYear: installment.dueYear, amount }],
   };
   state.receipts.unshift(receipt);
 
@@ -706,7 +754,122 @@ async function savePayment(event) {
   saveReceiptPdf(receipt.id);
 }
 
+function buildPaymentDistribution(student, amount) {
+  let remainingPayment = Number(amount);
+  const lines = [];
+
+  for (const item of unpaidInstallments(student)) {
+    if (remainingPayment <= 0) break;
+    const amountForInstallment = Math.min(installmentRemaining(item), remainingPayment);
+    if (amountForInstallment > 0) {
+      lines.push({ item, amount: amountForInstallment });
+      remainingPayment -= amountForInstallment;
+    }
+  }
+
+  return lines;
+}
+
+function openBulkPaymentModal() {
+  renderBulkStudentOptions();
+  els.bulkPaymentForm.reset();
+  document.querySelector("#bulkPaymentMethod").value = "Nakit";
+  updateBulkPaymentSummary();
+  els.bulkPaymentModal.showModal();
+}
+
+function updateBulkPaymentSummary() {
+  const student = state.students.find((item) => item.id === els.bulkStudentId.value);
+  const amountInput = document.querySelector("#bulkPaymentAmount");
+  if (!student) {
+    els.bulkPaymentSummary.innerHTML = `<strong>Ödeme alınacak öğrenci yok</strong><p>Borcu kalan öğrenci eklenince toplu ödeme yapılabilir.</p>`;
+    amountInput.value = "";
+    amountInput.max = "";
+    return;
+  }
+
+  const totals = studentTotals(student);
+  const open = unpaidInstallments(student);
+  amountInput.max = totals.remaining;
+  if (!amountInput.value) amountInput.value = totals.remaining;
+  const entered = Number(amountInput.value || 0);
+  const distribution = buildPaymentDistribution(student, Math.min(entered || totals.remaining, totals.remaining));
+  const preview = distribution
+    .slice(0, 3)
+    .map(({ item, amount }) => `${installmentLabel(item)}: ${currency(amount)}`)
+    .join(" · ");
+  const more = distribution.length > 3 ? ` · +${distribution.length - 3} taksit` : "";
+
+  els.bulkPaymentSummary.innerHTML = `
+    <strong>${escapeHtml(student.name)}</strong>
+    <p>${open.length} açık taksit, toplam ${currency(totals.remaining)} bakiye</p>
+    <p>${escapeHtml(preview || "Dağıtım için tutar girin")}${more}</p>
+  `;
+}
+
+async function saveBulkPayment(event) {
+  event.preventDefault();
+  const student = state.students.find((item) => item.id === els.bulkStudentId.value);
+  if (!student) return;
+
+  const totals = studentTotals(student);
+  const entered = Number(document.querySelector("#bulkPaymentAmount").value);
+  if (!Number.isFinite(entered) || entered <= 0) return;
+
+  if (entered > totals.remaining) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Tutar açık bakiyeyi aşıyor",
+      message: `Bu öğrencinin açık bakiyesi ${currency(totals.remaining)}.`,
+      detail: `Girilen ${currency(entered)} kaydedilemez. Tutarı açık bakiyeye düşürüp tekrar deneyin.`,
+    });
+    return;
+  }
+
+  const distribution = buildPaymentDistribution(student, entered);
+  if (!distribution.length) return;
+
+  const method = document.querySelector("#bulkPaymentMethod").value;
+  const note = document.querySelector("#bulkPaymentNote").value.trim();
+  distribution.forEach(({ item, amount }) => {
+    item.paidAmount = Number(item.paidAmount || 0) + amount;
+    item.paidAt = new Date().toLocaleDateString("tr-TR");
+    item.method = method;
+    item.note = note;
+  });
+
+  const first = distribution[0].item;
+  const last = distribution[distribution.length - 1].item;
+  const receipt = {
+    id: uid("rec"),
+    number: nextReceiptNumber(),
+    studentName: student.name,
+    month: first.month,
+    dueYear: first.dueYear,
+    period: distribution.length === 1 ? installmentLabel(first) : `${installmentLabel(first)} - ${installmentLabel(last)}`,
+    amount: entered,
+    method,
+    note,
+    date: new Date().toLocaleDateString("tr-TR"),
+    lineItems: distribution.map(({ item, amount }) => ({
+      month: item.month,
+      dueYear: item.dueYear,
+      amount,
+    })),
+  };
+  state.receipts.unshift(receipt);
+
+  persist();
+  els.bulkPaymentModal.close();
+  render();
+  saveReceiptPdf(receipt.id);
+}
+
 function receiptHtml(receipt) {
+  const lineItems = Array.isArray(receipt.lineItems) && receipt.lineItems.length
+    ? receipt.lineItems
+    : [{ month: receipt.month, dueYear: receipt.dueYear, amount: receipt.amount }];
+
   return `
     <!doctype html>
     <html lang="tr">
@@ -727,6 +890,10 @@ function receiptHtml(receipt) {
           .amount { background: #151922; color: white; padding: 20px; margin: 22px 0; }
           .amount span { color: #cfd6e4; }
           .amount strong { font-size: 28px; }
+          table { width: 100%; border-collapse: collapse; margin: 24px 0; }
+          th, td { border-bottom: 1px solid #d8dde6; padding: 10px 0; text-align: left; }
+          th { color: #596273; font-size: 12px; }
+          td:last-child, th:last-child { text-align: right; }
           .sign { margin-top: 64px; display: flex; justify-content: flex-end; }
           .sign div { width: 220px; border-top: 1px solid #151922; padding-top: 10px; text-align: center; }
         </style>
@@ -745,10 +912,23 @@ function receiptHtml(receipt) {
           </div>
           <div class="grid">
             <div class="box"><span>Öğrenci</span><strong>${escapeHtml(receipt.studentName)}</strong></div>
-            <div class="box"><span>Dönem</span><strong>${escapeHtml(receipt.month)} ${escapeHtml(receipt.dueYear || "")}</strong></div>
+            <div class="box"><span>Dönem</span><strong>${escapeHtml(receipt.period || `${receipt.month} ${receipt.dueYear || ""}`)}</strong></div>
             <div class="box"><span>Ödeme yöntemi</span><strong>${escapeHtml(receipt.method)}</strong></div>
             <div class="box"><span>Not</span><strong>${escapeHtml(receipt.note || "-")}</strong></div>
           </div>
+          <table>
+            <thead>
+              <tr><th>Taksit dönemi</th><th>Tutar</th></tr>
+            </thead>
+            <tbody>
+              ${lineItems
+                .map(
+                  (line) =>
+                    `<tr><td>${escapeHtml(line.month)} ${escapeHtml(line.dueYear || "")}</td><td>${currency(line.amount)}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
           <div class="amount"><span>Tahsil edilen tutar</span><strong>${currency(receipt.amount)}</strong></div>
           <div class="sign"><div>Yetkili imza</div></div>
         </section>
@@ -766,7 +946,7 @@ function fileSafeName(value) {
 }
 
 function receiptFileBase(receipt) {
-  return fileSafeName(`${receipt.studentName}-${receipt.month}-${receipt.dueYear || ""}`).toLocaleLowerCase("tr-TR");
+  return fileSafeName(`${receipt.studentName}-${receipt.period || `${receipt.month}-${receipt.dueYear || ""}`}`).toLocaleLowerCase("tr-TR");
 }
 
 async function saveReceiptPdf(receiptId) {
@@ -921,22 +1101,33 @@ function seedMonths() {
 }
 
 document.querySelector("#openStudentModal").addEventListener("click", () => openStudentModal());
+document.querySelector("#openBulkPaymentModal").addEventListener("click", openBulkPaymentModal);
 document.querySelector("#closeStudentModal").addEventListener("click", () => els.studentModal.close());
 document.querySelector("#cancelStudentBtn").addEventListener("click", () => els.studentModal.close());
 document.querySelector("#closeMonthsModal").addEventListener("click", () => els.monthsModal.close());
 document.querySelector("#closePaymentModal").addEventListener("click", () => els.paymentModal.close());
 document.querySelector("#cancelPaymentBtn").addEventListener("click", () => els.paymentModal.close());
+document.querySelector("#closeBulkPaymentModal").addEventListener("click", () => els.bulkPaymentModal.close());
+document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#exportBtn").addEventListener("click", exportData);
 document.querySelector("#backupBtn").addEventListener("click", backupData);
+document.querySelector("#quickBackupBtn").addEventListener("click", backupData);
 document.querySelector("#restoreBtn").addEventListener("click", restoreData);
 document.querySelector("#backupFolderLink").addEventListener("click", () => window.tahsilatApi.revealBackups());
 els.studentForm.addEventListener("submit", saveStudent);
 els.paymentForm.addEventListener("submit", savePayment);
+els.bulkPaymentForm.addEventListener("submit", saveBulkPayment);
 els.deleteStudentBtn.addEventListener("click", deleteStudent);
 els.searchInput.addEventListener("input", (event) => {
   state.search = event.target.value;
   renderStudents();
 });
+els.studentStatusFilter.addEventListener("change", (event) => {
+  state.studentStatusFilter = event.target.value;
+  renderStudents();
+});
+els.bulkStudentId.addEventListener("change", updateBulkPaymentSummary);
+document.querySelector("#bulkPaymentAmount").addEventListener("input", updateBulkPaymentSummary);
 // Filtre değişince açık ay seçimi sıfırlanır; yeni listeye göre varsayılan hesaplanır.
 [els.paymentStudentFilter, els.openOnlyFilter].forEach((control) => {
   control.addEventListener("change", () => {

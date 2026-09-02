@@ -63,6 +63,7 @@
                 <button type="button" id="backupFolderLink">Otomatik yedek klasörü</button>
               </div>
             </details>
+            <button class="ghost-button" type="button" id="openBulkPaymentModal">Toplu ödeme</button>
             <button class="primary-button" type="button" id="openStudentModal">Öğrenci ekle</button>
           </div>
         </header>
@@ -92,6 +93,14 @@
           </div>
         </section>
 
+        <section class="backup-strip" aria-label="Yedek durumu">
+          <div>
+            <strong>Veri yedekleme</strong>
+            <span id="backupStatus">Her değişiklikten sonra otomatik yedek hazırlanır.</span>
+          </div>
+          <button class="small-button" type="button" id="quickBackupBtn">Yedek al</button>
+        </section>
+
         <section class="panel" id="studentsView">
           <div class="panel-header">
             <div>
@@ -105,6 +114,15 @@
               </svg>
               <input id="searchInput" type="search" placeholder="Öğrenci, veli veya telefon ara" />
               <kbd>/</kbd>
+            </label>
+            <label class="field-inline">
+              <span>Durum</span>
+              <select id="studentStatusFilter" aria-label="Öğrenci durum filtresi">
+                <option value="all">Tümü</option>
+                <option value="overdue">Gecikenler</option>
+                <option value="open">Borcu kalanlar</option>
+                <option value="paid">Tamamlananlar</option>
+              </select>
             </label>
           </div>
 
@@ -246,6 +264,48 @@
         </div>
         <div class="months-list" id="monthsList"></div>
       </div>
+    </dialog>
+
+    <dialog id="bulkPaymentModal">
+      <form method="dialog" class="modal-card compact" id="bulkPaymentForm">
+        <div class="modal-header">
+          <div>
+            <h2>Toplu ödeme</h2>
+            <p>Girilen tutar en eski açık taksitten başlayarak dağıtılır.</p>
+          </div>
+          <button class="icon-button" type="button" id="closeBulkPaymentModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <label>
+          Öğrenci
+          <select id="bulkStudentId" required></select>
+        </label>
+        <div class="payment-summary" id="bulkPaymentSummary"></div>
+        <label>
+          Ödenen toplam tutar
+          <div class="input-affix">
+            <input id="bulkPaymentAmount" required type="number" min="1" step="1" />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Ödeme yöntemi
+          <select id="bulkPaymentMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="bulkPaymentNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelBulkPaymentBtn">Vazgeç</button>
+          <button class="primary-button" type="submit">Toplu ödemeyi kaydet</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="paymentModal">

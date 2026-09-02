@@ -562,6 +562,34 @@ td.num {
   text-align: right;
 }
 
+.backup-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: #f6f4ef;
+}
+
+.backup-strip strong,
+.backup-strip span {
+  display: block;
+}
+
+.backup-strip strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.backup-strip span {
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
 /* ---------------------------------------------- paneller */
 
 .panel {
@@ -579,6 +607,11 @@ td.num {
   padding: 15px 18px;
   border-bottom: 1px solid var(--line);
   background: var(--panel-alt);
+}
+
+#studentsView .panel-header {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 360px) minmax(155px, auto);
 }
 
 .panel-header p {
@@ -691,6 +724,10 @@ input[type="search"]::-webkit-search-cancel-button {
 
 .field-inline select {
   min-width: 190px;
+}
+
+#studentStatusFilter {
+  min-width: 155px;
 }
 
 .input-affix {
@@ -1302,6 +1339,10 @@ fieldset:last-of-type .form-grid {
   font-variant-numeric: tabular-nums;
 }
 
+#bulkPaymentSummary p + p {
+  color: var(--ink-3);
+}
+
 .months-modal {
   max-width: 560px;
 }
@@ -1386,6 +1427,10 @@ fieldset:last-of-type .form-grid {
   .panel-header {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  #studentsView .panel-header {
+    grid-template-columns: 1fr;
   }
 
   .search,
