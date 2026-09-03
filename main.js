@@ -66,8 +66,8 @@ function cellText(cell) {
 }
 
 function styleStudentTemplate(worksheet) {
-  worksheet.views = [{ state: "frozen", ySplit: 4 }];
-  worksheet.properties.defaultRowHeight = 22;
+  worksheet.views = [{ state: "frozen", ySplit: 4, showGridLines: false }];
+  worksheet.properties.defaultRowHeight = 24;
   worksheet.mergeCells("A1:H1");
   worksheet.mergeCells("A2:H2");
   worksheet.getCell("A1").value = "Öğrenci Kayıt Şablonu";
@@ -75,10 +75,13 @@ function styleStudentTemplate(worksheet) {
 
   worksheet.getCell("A1").font = { name: "Aptos Display", size: 20, bold: true, color: { argb: "FF172033" } };
   worksheet.getCell("A1").alignment = { vertical: "middle" };
+  worksheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF7F8FA" } };
   worksheet.getCell("A2").font = { name: "Aptos", size: 10, color: { argb: "FF5F6B7A" } };
-  worksheet.getCell("A2").alignment = { vertical: "middle" };
+  worksheet.getCell("A2").alignment = { vertical: "middle", wrapText: true };
+  worksheet.getCell("A2").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF7F8FA" } };
   worksheet.getRow(1).height = 32;
   worksheet.getRow(2).height = 26;
+  worksheet.getRow(3).height = 8;
 
   studentImportHeaders.forEach((header, index) => {
     worksheet.getCell(4, index + 1).value = header;
@@ -88,7 +91,7 @@ function styleStudentTemplate(worksheet) {
     cell.font = { name: "Aptos", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF172033" } };
     cell.alignment = { vertical: "middle", horizontal: "center" };
-    cell.border = { bottom: { style: "thin", color: { argb: "FFB7C1D0" } } };
+    cell.border = { bottom: { style: "medium", color: { argb: "FFB7C1D0" } } };
   });
 
   worksheet.columns = [
@@ -103,14 +106,8 @@ function styleStudentTemplate(worksheet) {
   ];
   worksheet.autoFilter = "A4:H4";
 
-  for (let rowNumber = 5; rowNumber <= 104; rowNumber += 1) {
+  for (let rowNumber = 5; rowNumber <= 204; rowNumber += 1) {
     const row = worksheet.getRow(rowNumber);
-    row.height = 22;
-    row.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = { name: "Aptos", size: 10, color: { argb: "FF1F2937" } };
-      cell.border = { bottom: { style: "hair", color: { argb: "FFE4E8EF" } } };
-      cell.alignment = { vertical: "middle" };
-    });
     worksheet.getCell(`F${rowNumber}`).numFmt = '#,##0 "TL"';
     worksheet.getCell(`G${rowNumber}`).dataValidation = {
       type: "list",
@@ -126,6 +123,17 @@ function styleStudentTemplate(worksheet) {
       errorTitle: "Geçersiz taksit",
       error: "Taksit sayısı 1 ile 12 arasında olmalı.",
     };
+  }
+
+  for (let rowNumber = 5; rowNumber <= 34; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    row.height = 24;
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cell.font = { name: "Aptos", size: 10, color: { argb: "FF1F2937" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+      cell.border = { bottom: { style: "thin", color: { argb: "FFE1E5EC" } } };
+      cell.alignment = { vertical: "middle" };
+    });
   }
 }
 
