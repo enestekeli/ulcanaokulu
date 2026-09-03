@@ -17,6 +17,7 @@ const {
   fileSafeName,
   receiptFileBase,
   nextReceiptNumber: getNextReceiptNumber,
+  normalizeStudentImportRows,
   createMockData,
 } = window.AppCore;
 
@@ -903,6 +904,84 @@ async function exportData() {
   });
 }
 
+async function downloadStudentExcelTemplate() {
+  const result = await window.tahsilatApi.saveStudentExcelTemplate();
+  if (result?.canceled) return;
+
+  if (result?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Excel şablonu kaydedilemedi",
+      message: "Şablon oluşturulurken hata oluştu.",
+      detail: result.error,
+    });
+    return;
+  }
+
+  await window.tahsilatApi.notify({
+    title: "Excel şablonu hazır",
+    message: "Boş öğrenci kayıt şablonu kaydedildi.",
+    detail: result.filePath,
+  });
+}
+
+async function importStudentExcel() {
+  const file = await window.tahsilatApi.openStudentExcel();
+  if (file?.canceled) return;
+
+  if (file?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Excel dosyası okunamadı",
+      message: "Seçilen dosya açılamadı.",
+      detail: file.error,
+    });
+    return;
+  }
+
+  const { students, errors } = normalizeStudentImportRows(file.rows, currentYear);
+  if (errors.length) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Excel içe aktarma durdu",
+      message: "Bazı satırlarda eksik veya hatalı bilgi var.",
+      detail: errors.slice(0, 8).join("\n") + (errors.length > 8 ? `\n...${errors.length - 8} satır daha` : ""),
+    });
+    return;
+  }
+
+  if (!students.length) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Aktarılacak öğrenci yok",
+      message: "Excel dosyasında geçerli öğrenci satırı bulunamadı.",
+      detail: "Boş şablondaki başlıkları değiştirmeden öğrenci satırlarını doldurun.",
+    });
+    return;
+  }
+
+  const approved = await window.tahsilatApi.confirm({
+    title: "Excel içe aktarımı",
+    message: `${students.length} öğrenci mevcut listeye eklenecek.`,
+    detail: "Bu işlem mevcut kayıtları silmez. Hatalı veya mükerrer öğrenci varsa yükleme sonrası listeden düzenleyebilirsiniz.",
+    confirmLabel: "İçe aktar",
+  });
+  if (!approved) return;
+
+  state.students = [...students, ...state.students];
+  state.studentStatusFilter = "all";
+  els.studentStatusFilter.value = "all";
+  normalizeData();
+  persist();
+  render();
+
+  await window.tahsilatApi.notify({
+    title: "Excel içe aktarıldı",
+    message: `${students.length} öğrenci ve taksit planları eklendi.`,
+    detail: file.filePath,
+  });
+}
+
 async function backupData() {
   const result = await window.tahsilatApi.saveFile({
     content: snapshot(),
@@ -1036,6 +1115,8 @@ document.querySelector("#cancelPaymentBtn").addEventListener("click", () => els.
 document.querySelector("#closeBulkPaymentModal").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#exportBtn").addEventListener("click", exportData);
+document.querySelector("#excelTemplateBtn").addEventListener("click", downloadStudentExcelTemplate);
+document.querySelector("#excelImportBtn").addEventListener("click", importStudentExcel);
 document.querySelector("#backupBtn").addEventListener("click", backupData);
 document.querySelector("#quickBackupBtn").addEventListener("click", backupData);
 document.querySelector("#mockDataBtn").addEventListener("click", loadMockData);

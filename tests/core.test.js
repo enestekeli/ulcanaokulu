@@ -5,7 +5,9 @@ const {
   createMockData,
   installmentRemaining,
   installmentStatus,
+  monthIndexFromInput,
   nextReceiptNumber,
+  normalizeStudentImportRows,
   receiptFileBase,
   studentStatus,
   studentTotals,
@@ -83,4 +85,54 @@ test("makbuz dosya adi isim ve donemden uretilir", () => {
 test("kalan tutar negatif olmaz", () => {
   const item = { amount: 10000, paidAmount: 12000 };
   assert.equal(installmentRemaining(item), 0);
+});
+
+test("excel ay metni ve numarasi taksit ayina cevrilir", () => {
+  assert.equal(monthIndexFromInput("Eylül"), 8);
+  assert.equal(monthIndexFromInput("9"), 8);
+  assert.equal(monthIndexFromInput(12), 11);
+});
+
+test("excel ogrenci satirlari dogrulanip taksit plani uretir", () => {
+  const result = normalizeStudentImportRows(
+    [
+      {
+        __rowNumber: 5,
+        "Öğrenci Adı": "Mina Kaya",
+        "Anne Adı": "Aylin Kaya",
+        "Anne Telefon": "0532 000 11 22",
+        "Baba Adı": "Emre Kaya",
+        "Baba Telefon": "0533 000 11 22",
+        "Toplam Tutar": "180.000 TL",
+        "İlk Taksit Ayı": "Eylül",
+        "Taksit Sayısı": 9,
+      },
+    ],
+    2026
+  );
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.students.length, 1);
+  assert.equal(result.students[0].totalFee, 180000);
+  assert.equal(result.students[0].installments.length, 9);
+  assert.equal(result.students[0].installments[0].month, "Eylül");
+});
+
+test("excel hatali satirlar yuklemeyi durduracak mesaj uretir", () => {
+  const result = normalizeStudentImportRows(
+    [
+      {
+        __rowNumber: 6,
+        "Öğrenci Adı": "",
+        "Toplam Tutar": "",
+        "İlk Taksit Ayı": "Yanlış",
+        "Taksit Sayısı": 20,
+      },
+    ],
+    2026
+  );
+
+  assert.equal(result.students.length, 0);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /6\. satır/);
 });

@@ -1,8 +1,19 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const ExcelJS = require("exceljs");
 const fs = require("fs/promises");
 const path = require("path");
 
 const AUTO_BACKUP_LIMIT = 14;
+const studentImportHeaders = [
+  "Öğrenci Adı",
+  "Anne Adı",
+  "Anne Telefon",
+  "Baba Adı",
+  "Baba Telefon",
+  "Toplam Tutar",
+  "İlk Taksit Ayı",
+  "Taksit Sayısı",
+];
 
 function createWindow() {
   const window = new BrowserWindow({
@@ -39,6 +50,124 @@ app.on("window-all-closed", () => {
 
 function backupDir() {
   return path.join(app.getPath("userData"), "backups");
+}
+
+function cellText(cell) {
+  const value = cell?.value;
+  if (value === null || value === undefined) return "";
+  if (value instanceof Date) return value.toLocaleDateString("tr-TR");
+  if (typeof value === "object") {
+    if (Array.isArray(value.richText)) return value.richText.map((part) => part.text).join("");
+    if (value.text) return value.text;
+    if (value.result !== undefined) return value.result;
+    if (value.hyperlink && value.text) return value.text;
+  }
+  return value;
+}
+
+function styleStudentTemplate(worksheet) {
+  worksheet.views = [{ state: "frozen", ySplit: 4 }];
+  worksheet.properties.defaultRowHeight = 22;
+  worksheet.mergeCells("A1:H1");
+  worksheet.mergeCells("A2:H2");
+  worksheet.getCell("A1").value = "Öğrenci Kayıt Şablonu";
+  worksheet.getCell("A2").value = "Zorunlu alanlar: Öğrenci Adı, Toplam Tutar, İlk Taksit Ayı, Taksit Sayısı. Ay için Eylül veya 9 yazabilirsiniz.";
+
+  worksheet.getCell("A1").font = { name: "Aptos Display", size: 20, bold: true, color: { argb: "FF172033" } };
+  worksheet.getCell("A1").alignment = { vertical: "middle" };
+  worksheet.getCell("A2").font = { name: "Aptos", size: 10, color: { argb: "FF5F6B7A" } };
+  worksheet.getCell("A2").alignment = { vertical: "middle" };
+  worksheet.getRow(1).height = 32;
+  worksheet.getRow(2).height = 26;
+
+  studentImportHeaders.forEach((header, index) => {
+    worksheet.getCell(4, index + 1).value = header;
+  });
+  worksheet.getRow(4).height = 26;
+  worksheet.getRow(4).eachCell((cell) => {
+    cell.font = { name: "Aptos", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF172033" } };
+    cell.alignment = { vertical: "middle", horizontal: "center" };
+    cell.border = { bottom: { style: "thin", color: { argb: "FFB7C1D0" } } };
+  });
+
+  worksheet.columns = [
+    { width: 24 },
+    { width: 20 },
+    { width: 18 },
+    { width: 20 },
+    { width: 18 },
+    { width: 16, style: { numFmt: '#,##0 "TL"' } },
+    { width: 16 },
+    { width: 14 },
+  ];
+  worksheet.autoFilter = "A4:H4";
+
+  for (let rowNumber = 5; rowNumber <= 104; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    row.height = 22;
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cell.font = { name: "Aptos", size: 10, color: { argb: "FF1F2937" } };
+      cell.border = { bottom: { style: "hair", color: { argb: "FFE4E8EF" } } };
+      cell.alignment = { vertical: "middle" };
+    });
+    worksheet.getCell(`F${rowNumber}`).numFmt = '#,##0 "TL"';
+    worksheet.getCell(`G${rowNumber}`).dataValidation = {
+      type: "list",
+      allowBlank: false,
+      formulae: ['"Ocak,Şubat,Mart,Nisan,Mayıs,Haziran,Temmuz,Ağustos,Eylül,Ekim,Kasım,Aralık"'],
+    };
+    worksheet.getCell(`H${rowNumber}`).dataValidation = {
+      type: "whole",
+      operator: "between",
+      allowBlank: false,
+      formulae: [1, 12],
+      showErrorMessage: true,
+      errorTitle: "Geçersiz taksit",
+      error: "Taksit sayısı 1 ile 12 arasında olmalı.",
+    };
+  }
+}
+
+async function createStudentTemplate(filePath) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Tahsilat Yönetimi";
+  workbook.created = new Date();
+  workbook.modified = new Date();
+
+  const worksheet = workbook.addWorksheet("Öğrenci Kayıt", { pageSetup: { paperSize: 9, orientation: "landscape" } });
+  styleStudentTemplate(worksheet);
+
+  const guide = workbook.addWorksheet("Kullanım");
+  guide.columns = [{ width: 28 }, { width: 72 }];
+  guide.addRows([
+    ["Alan", "Açıklama"],
+    ["Öğrenci Adı", "Zorunlu. İsim soyisim birlikte yazılabilir."],
+    ["Toplam Tutar", "Zorunlu. Sadece sayı ya da TL formatı kabul edilir."],
+    ["İlk Taksit Ayı", "Zorunlu. Eylül veya 9 gibi yazabilirsiniz."],
+    ["Taksit Sayısı", "Zorunlu. 1 ile 12 arasında tam sayı olmalı."],
+    ["Yükleme", "Dosyayı doldurduktan sonra uygulamada Veri > Dolu Excel yükle menüsünü kullanın."],
+  ]);
+  guide.getRow(1).eachCell((cell) => {
+    cell.font = { name: "Aptos", bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF172033" } };
+  });
+  guide.eachRow((row) => {
+    row.eachCell((cell) => {
+      cell.alignment = { vertical: "top", wrapText: true };
+      cell.font = cell.font || { name: "Aptos", size: 10 };
+    });
+  });
+
+  await workbook.xlsx.writeFile(filePath);
+}
+
+function findHeaderRow(worksheet) {
+  for (let rowNumber = 1; rowNumber <= Math.min(worksheet.rowCount, 20); rowNumber += 1) {
+    const values = worksheet.getRow(rowNumber).values.map((value) => String(value || "").trim());
+    if (values.some((value) => value === "Öğrenci Adı" || value === "Ogrenci Adi")) return rowNumber;
+  }
+  return 1;
 }
 
 ipcMain.handle("receipt:save-pdf", async (event, { html, fileName }) => {
@@ -106,6 +235,67 @@ ipcMain.handle("file:open", async (event, { title, filters }) => {
   try {
     const content = await fs.readFile(result.filePaths[0], "utf8");
     return { canceled: false, filePath: result.filePaths[0], content };
+  } catch (error) {
+    return { canceled: false, error: error.message };
+  }
+});
+
+ipcMain.handle("excel:save-student-template", async (event) => {
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showSaveDialog(parent, {
+    title: "Öğrenci kayıt Excel şablonunu kaydet",
+    defaultPath: "ogrenci-kayit-sablonu.xlsx",
+    filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
+  });
+
+  if (result.canceled || !result.filePath) return { canceled: true };
+
+  try {
+    await createStudentTemplate(result.filePath);
+    return { canceled: false, filePath: result.filePath };
+  } catch (error) {
+    return { canceled: false, error: error.message };
+  }
+});
+
+ipcMain.handle("excel:open-students", async (event) => {
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showOpenDialog(parent, {
+    title: "Dolu öğrenci Excel dosyasını seç",
+    filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
+    properties: ["openFile"],
+  });
+
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+
+  try {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(result.filePaths[0]);
+    const worksheet = workbook.getWorksheet("Öğrenci Kayıt") || workbook.worksheets[0];
+    if (!worksheet) throw new Error("Excel dosyasında okunabilir sayfa bulunamadı.");
+
+    const headerRowNumber = findHeaderRow(worksheet);
+    const headerRow = worksheet.getRow(headerRowNumber);
+    const headers = [];
+    headerRow.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
+      headers[columnNumber] = String(cellText(cell) || "").trim();
+    });
+
+    const rows = [];
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber <= headerRowNumber) return;
+      const record = { __rowNumber: rowNumber };
+      let hasValue = false;
+      headers.forEach((header, columnNumber) => {
+        if (!header) return;
+        const value = cellText(row.getCell(columnNumber));
+        if (String(value ?? "").trim() !== "") hasValue = true;
+        record[header] = value;
+      });
+      if (hasValue) rows.push(record);
+    });
+
+    return { canceled: false, filePath: result.filePaths[0], rows };
   } catch (error) {
     return { canceled: false, error: error.message };
   }

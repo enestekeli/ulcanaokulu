@@ -14,6 +14,17 @@ const AppCore = (() => {
     "Aralık",
   ];
 
+  const studentImportHeaders = [
+    "Öğrenci Adı",
+    "Anne Adı",
+    "Anne Telefon",
+    "Baba Adı",
+    "Baba Telefon",
+    "Toplam Tutar",
+    "İlk Taksit Ayı",
+    "Taksit Sayısı",
+  ];
+
   function uid(prefix) {
     return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   }
@@ -78,6 +89,116 @@ const AppCore = (() => {
 
   function installmentLabel(item) {
     return `${item.month} ${item.dueYear}`;
+  }
+
+  function normalizeText(value) {
+    return String(value ?? "")
+      .trim()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLocaleLowerCase("tr-TR");
+  }
+
+  function monthIndexFromInput(value) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (value >= 1 && value <= 12) return value - 1;
+      if (value >= 0 && value <= 11) return value;
+    }
+
+    const text = normalizeText(value);
+    if (!text) return null;
+
+    const numeric = Number(text.replace(",", "."));
+    if (Number.isFinite(numeric)) return monthIndexFromInput(numeric);
+
+    const index = monthNames.findIndex((month) => normalizeText(month) === text);
+    return index >= 0 ? index : null;
+  }
+
+  function parseMoney(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return Math.round(value);
+
+    const raw = String(value ?? "").trim();
+    if (!raw) return NaN;
+
+    const cleaned = raw
+      .replace(/[^\d,.-]/g, "")
+      .replace(/\.(?=\d{3}(\D|$))/g, "")
+      .replace(",", ".");
+    return Math.round(Number(cleaned));
+  }
+
+  function pickField(row, names) {
+    for (const name of names) {
+      if (row[name] !== undefined && row[name] !== null && String(row[name]).trim() !== "") return row[name];
+    }
+
+    const entries = Object.entries(row);
+    for (const name of names) {
+      const normalizedName = normalizeText(name);
+      const found = entries.find(([key, value]) => normalizeText(key) === normalizedName && String(value ?? "").trim() !== "");
+      if (found) return found[1];
+    }
+
+    return "";
+  }
+
+  function normalizeStudentImportRows(rows, baseYear = new Date().getFullYear()) {
+    const students = [];
+    const errors = [];
+
+    (rows || []).forEach((row, index) => {
+      const rowNumber = row.__rowNumber || index + 2;
+      const name = String(pickField(row, ["Öğrenci Adı", "Ogrenci Adi", "Öğrenci", "Ogrenci", "Ad Soyad", "Adı Soyadı", "name"])).trim();
+      const motherName = String(pickField(row, ["Anne Adı", "Anne", "Anne Adi", "motherName"])).trim();
+      const motherPhone = String(pickField(row, ["Anne Telefon", "Anne Tel", "Anne Numarası", "motherPhone"])).trim();
+      const fatherName = String(pickField(row, ["Baba Adı", "Baba", "Baba Adi", "fatherName"])).trim();
+      const fatherPhone = String(pickField(row, ["Baba Telefon", "Baba Tel", "Baba Numarası", "fatherPhone"])).trim();
+      const rawTotalFee = pickField(row, ["Toplam Tutar", "Toplam", "Yıllık Ücret", "Yillik Ucret", "Ücret", "Ucret", "totalFee"]);
+      const rawStartMonth = pickField(row, ["İlk Taksit Ayı", "Ilk Taksit Ayi", "Başlangıç Ayı", "Baslangic Ayi", "startMonth"]);
+      const rawInstallmentCount = pickField(row, ["Taksit Sayısı", "Taksit Sayisi", "Taksit", "installmentCount"]);
+      const totalFee = parseMoney(rawTotalFee);
+      const startMonth = monthIndexFromInput(rawStartMonth);
+      const installmentCount = Number(rawInstallmentCount);
+
+      if (
+        !name &&
+        !motherName &&
+        !motherPhone &&
+        !fatherName &&
+        !fatherPhone &&
+        String(rawTotalFee ?? "").trim() === "" &&
+        String(rawStartMonth ?? "").trim() === "" &&
+        String(rawInstallmentCount ?? "").trim() === ""
+      ) {
+        return;
+      }
+
+      const rowErrors = [];
+      if (!name) rowErrors.push("öğrenci adı boş");
+      if (!Number.isFinite(totalFee) || totalFee <= 0) rowErrors.push("toplam tutar geçersiz");
+      if (startMonth === null) rowErrors.push("ilk taksit ayı geçersiz");
+      if (!Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 12) rowErrors.push("taksit sayısı 1-12 arasında olmalı");
+
+      if (rowErrors.length) {
+        errors.push(`${rowNumber}. satır: ${rowErrors.join(", ")}`);
+        return;
+      }
+
+      students.push({
+        id: uid("stu"),
+        name,
+        motherName,
+        motherPhone,
+        fatherName,
+        fatherPhone,
+        totalFee,
+        startMonth,
+        installments: buildInstallments(totalFee, startMonth, installmentCount, baseYear),
+      });
+    });
+
+    return { students, errors };
   }
 
   function buildPaymentDistribution(student, amount) {
@@ -193,6 +314,7 @@ const AppCore = (() => {
   return {
     uid,
     monthNames,
+    studentImportHeaders,
     buildInstallments,
     installmentRemaining,
     studentTotals,
@@ -200,6 +322,8 @@ const AppCore = (() => {
     installmentStatus,
     studentStatus,
     installmentLabel,
+    monthIndexFromInput,
+    normalizeStudentImportRows,
     buildPaymentDistribution,
     fileSafeName,
     receiptFileBase,
