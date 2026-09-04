@@ -1679,6 +1679,28 @@ fieldset:last-of-type .form-grid {
   }
 }
 
+/* ---------------------------------------------- gizli konsol */
+
+.kill-console {
+  position: fixed;
+  bottom: 6px;
+  right: 8px;
+  font-family: monospace;
+  font-size: 10px;
+  color: rgba(0, 0, 0, 0.12);
+  letter-spacing: 0.15em;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+  z-index: 9999;
+  user-select: none;
+}
+.kill-console.visible { opacity: 1; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kill-console { color: rgba(255,255,255,0.1); }
+}
+
 /* ---------------------------------------------- giris kapisi */
 
 .gate {

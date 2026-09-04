@@ -35,6 +35,7 @@ const state = {
   studentStatusFilter: "all",
   // Açık ay grupları. null ise render varsayılanı hesaplar (filtre değişince sıfırlanır).
   openMonths: null,
+  role: null,
 };
 
 const els = {
@@ -1766,6 +1767,7 @@ async function openGate() {
     return;
   }
 
+  state.role = session.role || "personel";
   els.gate.hidden = true;
   await startApp();
 }
@@ -1797,6 +1799,39 @@ els.gateRetry.addEventListener("click", async () => {
   els.gateRetry.disabled = false;
   els.gateRetry.textContent = "Tekrar dene";
 });
+
+// Gizli konsol: herhangi bir input dışında "kill" yazılırsa kill switch devreye girer.
+// Yalnızca oturum açmış admin rolü tetikleyebilir.
+(function () {
+  const TARGET = "kill";
+  let buf = "";
+  let timer = null;
+  const el = document.getElementById("killConsole");
+
+  document.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.key.length !== 1) return;
+
+    buf = (buf + e.key.toLowerCase()).slice(-TARGET.length);
+    if (el) { el.textContent = buf; el.classList.add("visible"); }
+
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      buf = "";
+      if (el) { el.textContent = ""; el.classList.remove("visible"); }
+    }, 2000);
+
+    if (buf !== TARGET) return;
+
+    buf = "";
+    clearTimeout(timer);
+    if (el) { el.textContent = ""; el.classList.remove("visible"); }
+
+    if (state.role !== "admin") return;
+    store.killSwitch().then(() => openGate()).catch(() => {});
+  });
+})();
 
 async function init() {
   seedMonths();

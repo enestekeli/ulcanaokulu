@@ -144,6 +144,10 @@ const DataStore = (() => {
       //
       // Supabase surumu ayni dagitimi hesaplayip record_payment RPC'sine
       // gonderecek; hesap mantigi her iki durumda da app-core.js'te kalir.
+      async killSwitch() {
+        throw new Error("Yerel depoda kill switch yok");
+      },
+
       async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
         const student = findStudent(studentId);
         const value = Number(amount);
@@ -406,6 +410,11 @@ const DataStore = (() => {
           await upsertStudentGraph(student);
         }
         return loadRows();
+      },
+
+      async killSwitch() {
+        const { error } = await client.from("app_control").update({ db_enabled: false }).eq("id", 1);
+        throwDb(error, "Kill switch çalıştırılamadı");
       },
 
       async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
