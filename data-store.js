@@ -369,7 +369,9 @@ const DataStore = (() => {
       },
 
       async load() {
-        const gate = await checkGate();
+        const { data, error } = await client.auth.getSession();
+        if (error || !data?.session) throw new Error(resolveGate({ reason: "offline" }).detail);
+        const gate = await checkGate(data.session.user.id);
         if (gate.reason) throw new Error(resolveGate(gate).detail);
         return loadRows();
       },

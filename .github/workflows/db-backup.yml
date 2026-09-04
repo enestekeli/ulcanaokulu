@@ -15,6 +15,7 @@ concurrency:
 
 env:
   KEEP_WEEKS: 26 # calisma agacinda tutulacak yedek sayisi (gecmis git'te kalir)
+  PG_BIN: /usr/lib/postgresql/17/bin
 
 jobs:
   backup:
@@ -37,7 +38,7 @@ jobs:
           curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/pgdg.gpg
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17
-          pg_dump --version
+          "$PG_BIN/pg_dump" --version
 
       - name: Yedegi al
         env:
@@ -48,7 +49,7 @@ jobs:
           echo "STAMP=$STAMP" >> "$GITHUB_ENV"
           # --no-owner/--no-privileges: baska bir Supabase projesine de geri yuklenebilsin.
           # auth.users bilerek disarida: parola ozetleri depoya girmesin, kullanicilar elle acilir.
-          pg_dump "$DB_URL" \
+          "$PG_BIN/pg_dump" "$DB_URL" \
             --clean --if-exists --no-owner --no-privileges \
             --schema=public \
             -f "backups/db-$STAMP.sql"

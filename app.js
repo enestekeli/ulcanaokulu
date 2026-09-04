@@ -1754,6 +1754,13 @@ async function openGate() {
   const blocked = DataStore.resolveGate(session);
   if (blocked) {
     clearScreen();
+    if (session.reason === "inactive" && typeof store.signOut === "function") {
+      await store.signOut();
+      els.loginError.hidden = true;
+      showGate("login");
+      els.loginEmail.focus();
+      return;
+    }
     els.gateTitle.textContent = blocked.title;
     els.gateDetail.textContent = blocked.detail;
     showGate("blocked");

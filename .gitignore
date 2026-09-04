@@ -4,6 +4,7 @@ outputs/
 exe/
 exe-final/
 exe-output/
+exe-guncel/
 
 *.log
 npm-debug.log*

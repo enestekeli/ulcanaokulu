@@ -20,6 +20,9 @@ concurrency:
   group: db-restore
   cancel-in-progress: false
 
+env:
+  PG_BIN: /usr/lib/postgresql/17/bin
+
 jobs:
   restore:
     runs-on: ubuntu-latest
@@ -68,6 +71,8 @@ jobs:
           curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/pgdg.gpg
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17
+          "$PG_BIN/pg_dump" --version
+          "$PG_BIN/psql" --version
 
       # Yanlis geri yuklemeyi geri alabilmek icin once mevcut halin fotografi cekilir.
       - name: Mevcut halin guvenlik yedegi
@@ -76,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/safety
-          pg_dump "$DB_URL" --clean --if-exists --no-owner --no-privileges --schema=public \
+          "$PG_BIN/pg_dump" "$DB_URL" --clean --if-exists --no-owner --no-privileges --schema=public \
             -f "/tmp/safety/geri-yukleme-oncesi-$(date -u +%Y%m%d-%H%M%S).sql"
           ls -lh /tmp/safety
 
@@ -92,7 +97,7 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          psql "$DB_URL" --set ON_ERROR_STOP=on -f "backups/$RESTORE_FILE"
+          "$PG_BIN/psql" "$DB_URL" --set ON_ERROR_STOP=on -f "backups/$RESTORE_FILE"
 
       - name: Ozet
         run: |
