@@ -174,6 +174,8 @@ const DataStore = (() => {
         const receipt = {
           id: api.uid("rec"),
           number: api.nextReceiptNumber(receipts),
+          studentId: student.id,
+          // studentName de tutulur: makbuz, kesildigi andaki adi gostermeli.
           studentName: student.name,
           month,
           dueYear,

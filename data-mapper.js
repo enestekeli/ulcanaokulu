@@ -129,6 +129,7 @@ const DataMapper = (() => {
         return {
           id: payment.id,
           number: payment.receipt_no || "",
+          studentId: payment.student_id,
           studentName: nameById.get(payment.student_id) || "",
           month: first ? first.month : "",
           dueYear: first ? first.dueYear : null,

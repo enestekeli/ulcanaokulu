@@ -205,6 +205,21 @@ t("makbuz satirlari ve donem etiketi dogru uretiliyor", () => {
   assert.equal(kirtasiye.lineItems[0].type, "stationery");
 });
 
+t("makbuz student_id tasiyor (isim eslesmesine bagimli degil)", () => {
+  const rows = tables({
+    payments: [
+      { id: P1, student_id: S1, receipt_no: "MKB-2026-0001", amount: 30000, method: "Nakit", note: "",
+        paid_on: "2026-09-15", voided_at: null, created_at: "2026-09-15T10:00:00Z" },
+    ],
+    paymentLines: [{ id: "l1", payment_id: P1, installment_id: I1, amount: 30000 }],
+  });
+  // ayni adli ikinci ogrenci: isim eslesmesi olsa yanlis kisiyi bulurdu
+  rows.students.push({ ...rows.students[0], id: S2 });
+
+  const { receipts } = mapper.fromDatabase(rows, core);
+  assert.equal(receipts[0].studentId, S1, "makbuz id ile dogru ogrenciye bagli olmali");
+});
+
 t("bos veritabani bos liste uretiyor", () => {
   const out = mapper.fromDatabase({}, core);
   assert.deepEqual(out, { students: [], receipts: [] });

@@ -179,6 +179,17 @@ asyncTest("gecersiz tutar ve bilinmeyen ogrenci reddedilir", async () => {
   );
 });
 
+asyncTest("makbuz ogrenciye id ile baglanir (ayni adli ogrenciler karismasin)", async () => {
+  const a = { ...makeStudent(), id: "stu_a", name: "Ali Yilmaz" };
+  const b = { ...makeStudent(), id: "stu_b", name: "Ali Yilmaz" };
+  const store = freshStore([a, b]);
+
+  const { receipt } = await store.recordPayment({ studentId: "stu_b", amount: 10000, method: "Nakit" });
+
+  assert.equal(receipt.studentId, "stu_b", "makbuz dogru ogrenciye baglanmali");
+  assert.equal(receipt.studentName, "Ali Yilmaz", "kesildigi andaki ad da saklanmali");
+});
+
 asyncTest("ogrenci ekleme, guncelleme ve silme depoda kalici olur", async () => {
   const store = freshStore([]);
   const student = makeStudent();

@@ -514,9 +514,15 @@ function getDailyRows(date = selectedDailyDate()) {
   return state.receipts
     .filter((receipt) => localDateKey(receipt.date) === key)
     .map((receipt) => {
-      const student = state.students.find((item) => item.name === receipt.studentName) || {};
+      // Once id ile eslesir. Isim eslesmesi yalnizca studentId'siz eski
+      // makbuzlar icin yedek yol; ayni adli iki ogrenci varsa yanlis veliyi
+      // gosteriyordu.
+      const student =
+        (receipt.studentId && state.students.find((item) => item.id === receipt.studentId)) ||
+        state.students.find((item) => item.name === receipt.studentName) ||
+        {};
       return {
-        studentId: student.id || "",
+        studentId: student.id || receipt.studentId || "",
         studentName: receipt.studentName,
         motherName: student.motherName || "",
         motherPhone: student.motherPhone || "",
