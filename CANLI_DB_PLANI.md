@@ -1,199 +1,158 @@
 # Canli DB ve Yetki Plani
 
-## Karar
+Bu dosya guncel durumu anlatir. Ilk taslaktan sapilan yerler ve sapma gerekceleri
+asagida isaretlidir; karar yeniden tartisilacaksa gerekceyi okumadan degistirmeyin.
 
-Uygulama Electron olarak kalacak. Canli veri tarafi icin Supabase kullanilacak. Supabase'in icinde PostgreSQL oldugu icin secilen asil veritabani PostgreSQL olacak.
+**Durum:** sema, veri katmani, yedekleme ve giris kapisi hazir ve testli.
+Kalan tek is `SupabaseStore` (ag katmani), o da canli proje bekliyor.
 
-Bu karar mevcut exe dagitimini bozmadan admin/personel girisi, canli DB, yetki kontrolu ve uzaktan erisim kapatma ihtiyacini karsilar.
+## Kararlar
 
-## Temel Mimari
+| Konu | Karar | Gerekce |
+|---|---|---|
+| Veritabani | Supabase Free (PostgreSQL) | Kendi kullanimimiz, ucretsiz yeterli |
+| Bolge | Frankfurt | Turkiye'ye en yakin, sonradan degistirilemez |
+| Auth | Supabase Auth | Hazir geliyor; kendi backend'imizi yazmaktan kacindik |
+| Uyuma | Dogal kullanim + harici ping (hata bildirimli) | Donem icinde zaten uyumaz; risk yalnizca tatil |
+| Yedek | `pg_dump` -> ozel GitHub deposu | Free planda otomatik yedek yok, kendi yedegimizi aliyoruz |
+| Lokal onbellek | Yok, canli DB tek kaynak | Kill switch'in gercekten kesmesi icin |
+| Tasima | Gerekmiyor | Test asamasindaki veri lokal ve atilabilir |
 
-```text
-Electron exe
-  -> Supabase Auth ile kullanici girisi
-  -> Supabase PostgreSQL
-  -> RLS policy / DB fonksiyonlari
-  -> ogrenci, taksit, odeme, fis ve rapor verileri
-```
-
-Exe icine veritabani sifresi gomulmeyecek. Kullanici sadece kendi kullanici adi ve sifresiyle giris yapacak. Yetki kontrolu uygulama arayuzunde degil, veritabani tarafinda zorunlu olacak.
+Supabase projesi acilirken: **signup kapatilmali.** Anon key exe'de olacak;
+signup acik kalirsa exe'yi eline geciren herkes kendine hesap acar. Kullanicilar
+panelden elle eklenir, varsayilan rol `personel`, admin elle verilir.
 
 ## Roller
 
-Ilk etapta iki rol yeterli:
+`admin` ogrenci ekler/duzenler/arsivler, odeme alir, odeme iptal eder, kullanici
+yonetir, kill switch'i cevirir. `personel` ogrenci listesini gorur ve odeme alir;
+ogrenci yazamaz, odeme iptal edemez.
+
+## Tablolar
 
 ```text
-admin
-personel
+profiles         auth kullanicisi -> rol, aktiflik
+students         ogrenci + egitim/kirtasiye ucreti (silme yok, archived_at)
+installments     taksitler (tutar; odenen SAKLANMAZ)
+payments         para kaydi + makbuz numarasi + odemeyi alan
+payment_lines    odemenin taksitlere dagilimi (makbuz satirlari)
+receipt_counters yila gore makbuz sayaci
+app_control      kill switch (tek satir)
+settings         anahtar/deger ayarlar
 ```
 
-Admin:
-- Ogrenci ekler, duzenler, siler.
-- Odeme alir.
-- Gunluk tahsilat ve genel raporlari alir.
-- Kullanici aktif/pasif yapabilir.
-- Sistem kill switch durumunu DB panelinden yonetebilir.
+Gorunum: `installment_state` — taksit + `paid_amount` + `remaining`.
+`security_invoker` acik, yoksa gorunum alttaki tablolarin RLS'ini bypass ederdi.
 
-Personel:
-- Ogrenci listesi gorur.
-- Odeme alir.
-- Fis/PDF/Excel ciktilarini yetkisi dahilinde alir.
-- Kritik ayarlari ve kullanici yonetimini yapamaz.
+### Ilk taslaktan sapmalar
 
-## Ana Tablolar
+**`receipts` ayri tablo degil.** Her odeme bire bir bir makbuz uretiyor, bu yuzden
+makbuz numarasi `payments` uzerinde. Iki tablo olsaydi "makbuzsuz odeme" ve
+"odemesiz makbuz" diye bir hata sinifi dogardi.
 
-```text
-profiles
-students
-installments
-payments
-receipts
-app_control
-settings
-```
+**Odenen tutar saklanmiyor.** `payment_lines`'tan turetiliyor. Iki ayri yerde
+tutulan ayni sayi er gec birbirini tutmaz.
 
-`profiles`:
-- Supabase Auth kullanicisini uygulama rolune baglar.
-- `role` alaninda `admin` veya `personel` tutulur.
-- `active` alaninda kullanicinin aktif olup olmadigi tutulur.
+**Kimlikler UUID.** Uygulama `uid()` ile UUID uretiyor; `ins_1234_abc` bicimi
+`uuid` sutununa yazilamazdi.
 
-`students`:
-- Ogrenci temel bilgileri.
-- Egitim ucreti.
-- Kirtasiye ucreti.
-- Kayit bilgileri.
+## Is fonksiyonlari
 
-`installments`:
-- Egitim taksitleri.
-- Kirtasiye taksiti.
-- Taksit ay/yil, tutar, odenen, kalan ve tip bilgisi.
+**`next_receipt_number()`** — sayac tablosuyla atomik. Istemcide `max + 1`
+hesaplanirsa iki kullanici ayni numarayi uretir; mali belgede kabul edilemez.
 
-`payments`:
-- Alinan odeme kayitlari.
-- Odeme tipi: egitim veya kirtasiye.
-- Odeme yontemi: nakit, EFT, kart vb.
-- Odeme alan kullanici.
+**`record_payment(student, method, note, lines, rebalance)`** — odeme ve taksit
+yeniden dagitimi tek transaction. Dagitim hesabi `app-core.js`'te (testli) kalir,
+fonksiyon yalnizca dogrulayip yazar; mantik SQL'de tekrarlanmaz.
 
-`receipts`:
-- Fis/print/PDF icin odeme satirlari.
-- Gunluk tahsilat raporlarina kaynak olur.
+> **Sira onemli:** once yeniden dagitim uygulanir, sonra dogrulanir. Uygulama tek
+> bir taksite o taksitin tutarindan fazlasini yazabiliyor (taksit buyur, kalan
+> aylar bolunur). Dogrulama once yapilirsa bu mesru odeme reddediliyordu.
 
-`app_control`:
-- Sistemin uzaktan acik/kapali durumunu tutar.
+Tek degismez kural: **odenen tutar taksit tutarini asamaz.** "Taksitler toplami =
+egitim ucreti" kurali konulamaz, cunku taksit duzenleyici farkli toplama izin
+veriyor (yalnizca uyari gosteriyor, engellemiyor).
 
-## Kill Switch
+**`void_payment(id, reason)`** — silme yok, iptal var. Makbuz numarasi kayitli
+kalir. Iptal sonrasi odenen tutarlar kendiliginden duser; taksit tutarlari geri
+hesaplanmaz, gerekiyorsa plan elle duzeltilir.
 
-Istenen sistem offline mod degil, uzaktan erisim kesme sistemidir.
+## Guvenlik
 
-DB tarafinda tek bir kontrol kaydi olacak:
+`anon` rolune **sifir yetki**. Anon key exe'de olacak ama giris yapmadan tek satir
+veri gelmiyor. Proje acilirken "Automatically expose new tables" kapali olmali;
+yetkiler `grant` ile acik acik veriliyor, RLS ikinci katman.
 
-```text
-app_control.db_enabled = true
-```
+`payments` tablosuna dogrudan yazma politikasi yok. Tek yol `record_payment`.
 
-Bu deger `false` yapildiginda:
-- Exe login olsa bile veri okuyamaz.
-- Ogrenci listesi acilmaz.
-- Odeme alinamaz.
-- Rapor alinamaz.
-- Program kopyalansa bile canli DB'den veri cekemez.
-
-Sistem sadece DB tarafindan tekrar acilir:
+## Kill switch ve kullanici kapatma
 
 ```sql
-update app_control
-set db_enabled = true
-where id = 1;
+update public.app_control set db_enabled = false where id = 1;   -- kapat
+update public.profiles set active = false where id = '...';      -- tek kullanici
 ```
 
-Kapatmak icin:
-
-```sql
-update app_control
-set db_enabled = false
-where id = 1;
-```
-
-Bu kontrol sadece uygulama kodunda yapilmayacak. PostgreSQL RLS policy veya security definer fonksiyonlariyla DB seviyesinde zorlanacak.
-
-## Kullanici Bazli Kapatma
-
-Komple sistemi kapatmaya ek olarak tek kullanici da pasife alinabilecek:
+**Sebep kullaniciya soylenmez.** Uc engel de ayni ekrani gosterir, ayirt edici tek
+sey kod:
 
 ```text
-profiles.active = false
+Baglanti yok · Kod 1   aga/sunucuya ulasilamiyor
+Baglanti yok · Kod 2   sistem kapali
+Baglanti yok · Kod 3   kullanici pasif
 ```
 
-Bu durumda sadece ilgili kullanici veri okuyamaz/yazamaz. Diger kullanicilar calismaya devam eder.
+Ofis kodu telefonda okur, yonetici sebebi anlar; ekrandaki kisi anlamaz.
+Bu yuzden `app_control` kapaliyken de **okunabilir** kalmali — uygulamanin hangi
+kodu gosterecegini bilmesi gerekiyor. (Ilk taslakta ekranda "Sistem yonetici
+tarafindan kapatildi" yaziyordu; kilitlenen kisiye durumu birebir anlatiyordu.)
 
-## Guvenlik Kurallari
-
-- Exe icinde servis role key veya DB sifresi bulunmayacak.
-- Personel sadece kendi yetkisi kadar veri okuyup yazacak.
-- Admin islemleri role kontrolu ile sinirlanacak.
-- Odeme kayitlarinda odemeyi alan kullanici tutulacak.
-- Silme islemleri mumkunse hard delete yerine pasife alma olarak tasarlanacak.
-- Kritik islemler icin `created_at`, `updated_at`, `created_by`, `updated_by` alanlari tutulacak.
-
-## Electron Tarafi
-
-Electron uygulamasina giris ekrani eklenecek:
+## Uygulama katmanlari
 
 ```text
-Kullanici adi / e-posta
-Sifre
-Giris yap
+app-core.js     saf hesap: taksit uretimi, dagitim, durum, Excel dogrulama
+data-mapper.js  DB satiri <-> uygulama nesnesi
+data-store.js   tek veri kapisi (LocalStore | SupabaseStore)
+app.js          arayuz; localStorage veya Supabase bilmiyor
 ```
 
-Giris basarili olunca:
-- Kullanici profili cekilecek.
-- `active` kontrol edilecek.
-- `app_control.db_enabled` kontrol edilecek.
-- Yetkiye gore arayuz acilacak.
+`app.js` her yazmadan sonra `apply()` ile ekrandaki kopyayi depodan tazeliyor;
+ekran ile depo ayrisamiyor.
 
-DB kapaliysa kullaniciya net mesaj gosterilecek:
+## Kalan is
 
-```text
-Sistem yonetici tarafindan gecici olarak kapatildi.
+`SupabaseStore` — `data-store.js`'teki arayuzu uygulayacak:
+`getSession`, `signIn`, `load`, `saveStudents`, `saveStudent`, `removeStudent`,
+`addStudents`, `replaceAll`, `recordPayment`, `snapshot`.
+
+Eslesme hazir ve testli; kalan yalnizca `supabase-js` cagrilari ve oturum yonetimi.
+`app.js`'e dokunulmayacak.
+
+## Kurulum sirasi
+
+1. Supabase projesi (Frankfurt, Free), signup kapali
+2. `CANLI_DB_SEMA.sql` SQL Editor'de calistirilir
+3. Kullanici eklenir, `profiles.role = 'admin'` yapilir
+4. `SUPABASE_DB_URL` GitHub Secrets'a eklenir, `DB yedek` bir kez elle calistirilir
+5. Harici ping kurulur (cron-job.org, hata bildirimi acik)
+6. `SupabaseStore` yazilir ve baglanir
+7. Yeni portable exe alinir
+
+## Testler
+
+```bash
+npm test        # 47 JS testi (cekirdek, depo, eslesme)
+npm run test:db # 38 SQL testi (mantik, guvenlik, uctan uca) - Docker gerekir
 ```
 
-## Veri Katmani
+`tests/db/04-roundtrip.js` en degerli olani: uygulama nesnesi -> gercek Postgres ->
+`record_payment` -> geri okuma -> uygulama nesnesi zinciri, sonuc LocalStore ile
+karsilastiriliyor. Sutun adi ve RPC imza hatalari ancak burada yakalanir.
 
-Mevcut uygulamadaki lokal veri mantigi canli DB'ye tasinirken veri islemleri tek katmanda toplanacak:
+## Ucretliye gecis
 
-```text
-dataStore
-  auth
-  students
-  installments
-  payments
-  reports
-```
+Free planin gercek siniri boyut degil (bu veri 500 MB'a asla yaklasmaz):
 
-Bu sayede arayuz kodu dogrudan Supabase sorgularina dagilmaz. Ileride API eklemek veya DB yapisini degistirmek daha kolay olur.
+- **Duraklama** — bir haftalik hareketsizlikte proje duruyor, elle kaldirmak gerekiyor
+- **Yedekleme** — otomatik yedek yok; bu yuzden kendi yedegimizi aliyoruz
 
-## Uygulama Sirasi
-
-1. Supabase projesi acilir.
-2. Auth aktif edilir.
-3. PostgreSQL tabloları olusturulur.
-4. `profiles` ve roller kurulur.
-5. `app_control` kill switch tablosu eklenir.
-6. RLS policy'leri yazilir.
-7. Electron giris ekrani eklenir.
-8. Mevcut ogrenci/taksit/odeme islemleri Supabase'e baglanir.
-9. Rapor, PDF ve Excel ciktilari canli veriden calisir hale getirilir.
-10. Admin/personel yetkileri test edilir.
-11. Kill switch test edilir.
-12. Yeni portable exe alinir.
-
-## Gecis Notu
-
-Baslangicta Supabase Free plan yeterli olur. Ucretliye gecis ogrenci sayisindan cok DB boyutu, backup ihtiyaci, production guvenilirligi ve performans ihtiyacina gore degerlendirilir.
-
-Free plan sinirina yaklasmadan once DB boyutu duzenli kontrol edilmelidir. Pratik esik:
-
-```text
-300-400 MB database size -> Pro plana gecis planlanir
-500 MB database size -> Free plan siniri
-```
+Yedekleme disiplini agir gelmeye baslarsa Pro (~$25/ay) dusunulur.

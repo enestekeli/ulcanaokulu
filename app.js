@@ -266,19 +266,26 @@ function renderStudents() {
   });
 
   if (!rows.length) {
-    els.studentRows.innerHTML = `
-      <tr><td colspan="9">
-        <div class="empty">
-          ${
-            state.students.length
-              ? `<strong>Eşleşen kayıt yok</strong>
-                 <p>“${escapeHtml(state.search)}” için sonuç bulunamadı. Ad, veli adı veya telefonun bir kısmını yazmayı deneyin.</p>`
-              : `<strong>Henüz öğrenci eklenmedi</strong>
-                 <p>İlk öğrenciyi ekleyin; toplam tutarı girdiğinizde taksit planı otomatik oluşur.</p>
-                 <button class="primary-button" type="button" data-action="new-student">Öğrenci ekle</button>`
-          }
-        </div>
-      </td></tr>`;
+    // Bos sonucun sebebi arama mi filtre mi? Ikisini ayirmazsak filtre bos
+    // dondugunde ekranda tirnak icinde bos bir arama metni gorunuyordu.
+    const filterLabels = {
+      overdue: "Geciken taksiti olan öğrenci yok.",
+      open: "Borcu kalan öğrenci yok; hepsi tamamlanmış.",
+      paid: "Ödemesi tamamlanan öğrenci yok.",
+    };
+    let empty;
+    if (!state.students.length) {
+      empty = `<strong>Henüz öğrenci eklenmedi</strong>
+               <p>İlk öğrenciyi ekleyin; toplam tutarı girdiğinizde taksit planı otomatik oluşur.</p>
+               <button class="primary-button" type="button" data-action="new-student">Öğrenci ekle</button>`;
+    } else if (state.search) {
+      empty = `<strong>Eşleşen kayıt yok</strong>
+               <p>“${escapeHtml(state.search)}” için sonuç bulunamadı. Ad, veli adı veya telefonun bir kısmını yazmayı deneyin.</p>`;
+    } else {
+      empty = `<strong>Kayıt yok</strong>
+               <p>${filterLabels[state.studentStatusFilter] || "Bu filtreye uyan öğrenci yok."}</p>`;
+    }
+    els.studentRows.innerHTML = `<tr><td colspan="9"><div class="empty">${empty}</div></td></tr>`;
     return;
   }
 
@@ -1039,12 +1046,17 @@ function openBulkPaymentModal() {
 function updateBulkPaymentSummary() {
   const student = state.students.find((item) => item.id === els.bulkStudentId.value);
   const amountInput = document.querySelector("#bulkPaymentAmount");
+  const submit = els.bulkPaymentForm.querySelector("button[type='submit']");
   if (!student) {
     els.bulkPaymentSummary.innerHTML = `<strong>Ödeme alınacak öğrenci yok</strong><p>Borcu kalan öğrenci eklenince toplu ödeme yapılabilir.</p>`;
     amountInput.value = "";
     amountInput.max = "";
+    amountInput.disabled = true;
+    if (submit) submit.disabled = true;
     return;
   }
+  amountInput.disabled = false;
+  if (submit) submit.disabled = false;
 
   const totals = studentTotals(student);
   const open = unpaidInstallments(student);
