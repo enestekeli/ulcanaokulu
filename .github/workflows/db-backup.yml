@@ -1,0 +1,90 @@
+name: DB yedek
+
+# Haftalik otomatik yedek. Actions sekmesinden elle de calistirilabilir.
+on:
+  schedule:
+    - cron: "0 2 * * 0" # her pazar 02:00 UTC (TR 05:00)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  KEEP_WEEKS: 26 # calisma agacinda tutulacak yedek sayisi (gecmis git'te kalir)
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baglanti dizesi tanimli mi
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DB_URL" ]; then
+            echo "::error::SUPABASE_DB_URL secret tanimli degil. Settings > Secrets and variables > Actions altindan ekleyin."
+            exit 1
+          fi
+
+      - name: postgresql-client 17 kur
+        run: |
+          sudo sh -c 'echo "deb https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/pgdg.gpg
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          pg_dump --version
+
+      - name: Yedegi al
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          STAMP="$(date -u +%Y-%m-%d)"
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          # --no-owner/--no-privileges: baska bir Supabase projesine de geri yuklenebilsin.
+          # auth.users bilerek disarida: parola ozetleri depoya girmesin, kullanicilar elle acilir.
+          pg_dump "$DB_URL" \
+            --clean --if-exists --no-owner --no-privileges \
+            --schema=public \
+            -f "backups/db-$STAMP.sql"
+          ls -lh "backups/db-$STAMP.sql"
+
+      - name: Yedegin bos olmadigini dogrula
+        run: |
+          set -euo pipefail
+          SIZE=$(stat -c%s "backups/db-$STAMP.sql")
+          if [ "$SIZE" -lt 1024 ]; then
+            echo "::error::Yedek dosyasi supheli derecede kucuk ($SIZE bayt). Commit edilmedi."
+            exit 1
+          fi
+          grep -q "CREATE TABLE" "backups/db-$STAMP.sql" || {
+            echo "::error::Yedekte hic tablo tanimi yok. Commit edilmedi."
+            exit 1
+          }
+
+      - name: Eski yedekleri temizle
+        run: |
+          set -euo pipefail
+          cd backups
+          ls -1 db-*.sql 2>/dev/null | sort | head -n -"$KEEP_WEEKS" | while read -r old; do
+            echo "siliniyor: $old"
+            git rm --quiet "$old"
+          done || true
+
+      - name: Depoya isle
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backups
+          if git diff --cached --quiet; then
+            echo "Degisiklik yok, commit atlandi."
+          else
+            git commit -m "DB yedek: $STAMP"
+            git push
+          fi

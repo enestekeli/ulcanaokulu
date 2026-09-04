@@ -1,0 +1,104 @@
+name: DB geri yukle
+
+# Yalnizca elle calisir. Actions > "DB geri yukle" > Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      backup_file:
+        description: 'Dosya adi (backups/ altindan, ornek: db-2026-09-04.sql). Bos birakilirsa en yeni yedek kullanilir.'
+        required: false
+        default: ""
+      confirm:
+        description: 'Onay: buyuk harfle GERI YUKLE yazin'
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-restore
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Onayi dogrula
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "GERI YUKLE" ]; then
+            echo "::error::Onay metni hatali. Veritabanini degistirmek icin tam olarak 'GERI YUKLE' yazmalisiniz."
+            exit 1
+          fi
+
+      - name: Baglanti dizesi tanimli mi
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$DB_URL" ]; then
+            echo "::error::SUPABASE_DB_URL secret tanimli degil."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Yedek dosyasini sec
+        env:
+          INPUT_FILE: ${{ inputs.backup_file }}
+        run: |
+          set -euo pipefail
+          FILE="$INPUT_FILE"
+          if [ -z "$FILE" ]; then
+            FILE="$(ls -1 backups/db-*.sql | sort | tail -1 | xargs -n1 basename)"
+            echo "Dosya belirtilmedi, en yeni yedek secildi: $FILE"
+          fi
+          if [ ! -f "backups/$FILE" ]; then
+            echo "::error::backups/$FILE bulunamadi. Mevcut yedekler:"
+            ls -1 backups/db-*.sql || true
+            exit 1
+          fi
+          echo "RESTORE_FILE=$FILE" >> "$GITHUB_ENV"
+          echo "### Geri yuklenecek: \`$FILE\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: postgresql-client 17 kur
+        run: |
+          sudo sh -c 'echo "deb https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/pgdg.gpg
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      # Yanlis geri yuklemeyi geri alabilmek icin once mevcut halin fotografi cekilir.
+      - name: Mevcut halin guvenlik yedegi
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/safety
+          pg_dump "$DB_URL" --clean --if-exists --no-owner --no-privileges --schema=public \
+            -f "/tmp/safety/geri-yukleme-oncesi-$(date -u +%Y%m%d-%H%M%S).sql"
+          ls -lh /tmp/safety
+
+      - name: Guvenlik yedegini artifact olarak yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: geri-yukleme-oncesi
+          path: /tmp/safety/*.sql
+          retention-days: 30
+
+      - name: Geri yukle
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$DB_URL" --set ON_ERROR_STOP=on -f "backups/$RESTORE_FILE"
+
+      - name: Ozet
+        run: |
+          {
+            echo "Geri yukleme tamamlandi: \`$RESTORE_FILE\`"
+            echo ""
+            echo "Bir sorun olursa bu calismanin **geri-yukleme-oncesi** artifact'inda"
+            echo "islem oncesi halin yedegi var (30 gun saklanir)."
+          } >> "$GITHUB_STEP_SUMMARY"
