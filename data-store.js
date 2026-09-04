@@ -224,7 +224,208 @@ const DataStore = (() => {
     };
   }
 
-  return { createLocalStore, resolveGate, GATE_CODES, STORAGE_KEY, RECEIPT_KEY, BACKUP_FORMAT, BACKUP_VERSION };
+  function createSupabaseStore({ core, mapper, supabaseLib, config } = {}) {
+    const api = core || (typeof window !== "undefined" ? window.AppCore : null);
+    const db = mapper || (typeof window !== "undefined" ? window.DataMapper : null);
+    const lib = supabaseLib || (typeof window !== "undefined" ? window.supabase : null);
+    const cfg = config || (typeof window !== "undefined" ? window.SUPABASE_CONFIG : null);
+
+    if (!api) throw new Error("DataStore: AppCore bulunamadi");
+    if (!db) throw new Error("DataStore: DataMapper bulunamadi");
+    if (!lib || typeof lib.createClient !== "function") throw new Error("DataStore: Supabase istemcisi bulunamadi");
+    if (!cfg?.url || !cfg?.anonKey) throw new Error("Supabase baglanti bilgisi eksik");
+
+    const client = lib.createClient(cfg.url, cfg.anonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        storageKey: "ulc_tahsilat_supabase_session",
+      },
+    });
+
+    let cached = { students: [], receipts: [] };
+
+    function state(extra) {
+      return { students: cached.students, receipts: cached.receipts, ...extra };
+    }
+
+    function snapshot() {
+      return JSON.stringify(
+        {
+          format: BACKUP_FORMAT,
+          version: BACKUP_VERSION,
+          createdAt: new Date().toISOString(),
+          source: "supabase",
+          students: cached.students,
+          receipts: cached.receipts,
+        },
+        null,
+        2
+      );
+    }
+
+    function isNetworkError(error) {
+      if (!error) return false;
+      return !error.code || String(error.message || "").toLowerCase().includes("failed to fetch");
+    }
+
+    function throwDb(error, fallback = "Veritabanı işlemi başarısız") {
+      if (!error) return;
+      if (String(error.code || "") === "42501") throw new Error("Bu işlem için yetkiniz yok veya sistem kapalı.");
+      throw new Error(error.message || fallback);
+    }
+
+    async function checkGate() {
+      const { data: control, error: controlError } = await client
+        .from("app_control")
+        .select("db_enabled")
+        .eq("id", 1)
+        .maybeSingle();
+      if (controlError) return { reason: isNetworkError(controlError) ? "offline" : "disabled" };
+      if (!control?.db_enabled) return { reason: "disabled" };
+
+      const { data: profile, error: profileError } = await client
+        .from("profiles")
+        .select("role, active")
+        .maybeSingle();
+      if (profileError) return { reason: isNetworkError(profileError) ? "offline" : "inactive" };
+      if (!profile?.active) return { reason: "inactive" };
+
+      return { ok: true, role: profile.role || "personel" };
+    }
+
+    async function loadRows() {
+      const [studentsRes, installmentsRes, paymentsRes, linesRes] = await Promise.all([
+        client.from("students").select("*").order("name", { ascending: true }),
+        client.from("installments").select("*").order("due_year", { ascending: true }).order("month_index", { ascending: true }),
+        client.from("payments").select("*").order("created_at", { ascending: false }),
+        client.from("payment_lines").select("*"),
+      ]);
+
+      [studentsRes, installmentsRes, paymentsRes, linesRes].forEach((result) => throwDb(result.error));
+
+      cached = db.fromDatabase(
+        {
+          students: studentsRes.data || [],
+          installments: installmentsRes.data || [],
+          payments: paymentsRes.data || [],
+          paymentLines: linesRes.data || [],
+        },
+        api
+      );
+      return state();
+    }
+
+    async function upsertStudentGraph(student) {
+      const studentRow = db.toStudentRow(student);
+      const installmentRows = db.toInstallmentRows(student);
+
+      const { error: studentError } = await client.from("students").upsert(studentRow);
+      throwDb(studentError, "Öğrenci kaydedilemedi");
+
+      if (installmentRows.length) {
+        const { error: installmentError } = await client.from("installments").upsert(installmentRows);
+        throwDb(installmentError, "Taksitler kaydedilemedi");
+      }
+
+      const keepIds = installmentRows.map((item) => item.id);
+      let obsoleteQuery = client.from("installments").delete().eq("student_id", student.id);
+      if (keepIds.length) obsoleteQuery = obsoleteQuery.not("id", "in", `(${keepIds.join(",")})`);
+      const { error: deleteError } = await obsoleteQuery;
+      if (deleteError && String(deleteError.code || "") !== "23503") {
+        throwDb(deleteError, "Eski taksitler temizlenemedi");
+      }
+    }
+
+    return {
+      kind: "supabase",
+      client,
+      snapshot,
+
+      async getSession() {
+        const { data, error } = await client.auth.getSession();
+        if (error) return { reason: "offline" };
+        if (!data?.session) return { needsLogin: true };
+        return checkGate();
+      },
+
+      async signIn({ email, password }) {
+        const { error } = await client.auth.signInWithPassword({ email, password });
+        if (error) throw new Error("E-posta veya şifre hatalı.");
+        const gate = await checkGate();
+        if (gate.reason) throw new Error(resolveGate(gate).detail);
+        return gate;
+      },
+
+      async signOut() {
+        await client.auth.signOut();
+        cached = { students: [], receipts: [] };
+        return state();
+      },
+
+      async load() {
+        const gate = await checkGate();
+        if (gate.reason) throw new Error(resolveGate(gate).detail);
+        return loadRows();
+      },
+
+      async saveStudents(next) {
+        for (const student of next || []) {
+          await upsertStudentGraph(student);
+        }
+        return loadRows();
+      },
+
+      async saveStudent(student) {
+        await upsertStudentGraph(student);
+        return loadRows();
+      },
+
+      async removeStudent(id) {
+        const { error } = await client.from("students").update({ archived_at: new Date().toISOString() }).eq("id", id);
+        throwDb(error, "Öğrenci arşivlenemedi");
+        return loadRows();
+      },
+
+      async addStudents(list) {
+        for (const student of list || []) {
+          await upsertStudentGraph(student);
+        }
+        return loadRows();
+      },
+
+      async replaceAll({ students: nextStudents }) {
+        const { error } = await client
+          .from("students")
+          .update({ archived_at: new Date().toISOString() })
+          .is("archived_at", null);
+        throwDb(error, "Mevcut öğrenciler arşivlenemedi");
+
+        for (const student of nextStudents || []) {
+          await upsertStudentGraph(student);
+        }
+        return loadRows();
+      },
+
+      async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
+        const loaded = await loadRows();
+        const student = loaded.students.find((item) => item.id === studentId);
+        if (!student) throw new Error("Öğrenci bulunamadı");
+
+        const payload = db.toPaymentPayload(student, { installmentId, amount, method, note }, api);
+        const { data, error } = await client.rpc("record_payment", payload);
+        throwDb(error, "Ödeme kaydedilemedi");
+
+        const paymentId = Array.isArray(data) ? data[0]?.payment_id : data?.payment_id;
+        const next = await loadRows();
+        const receipt = next.receipts.find((item) => item.id === paymentId) || next.receipts[0] || null;
+        return state({ receipt });
+      },
+    };
+  }
+
+  return { createLocalStore, createSupabaseStore, resolveGate, GATE_CODES, STORAGE_KEY, RECEIPT_KEY, BACKUP_FORMAT, BACKUP_VERSION };
 })();
 
 if (typeof window !== "undefined") {

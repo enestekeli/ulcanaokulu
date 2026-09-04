@@ -28,6 +28,7 @@
       "app-core.js",
       "data-store.js",
       "data-mapper.js",
+      "supabase-config.js",
       "main.js",
       "preload.js",
       "package.json",
@@ -67,6 +68,7 @@
     }
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.115.0",
     "exceljs": "^4.4.0"
   }
 }

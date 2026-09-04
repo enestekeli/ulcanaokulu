@@ -20,7 +20,12 @@ const {
 
 // Veri erisimi data-store.js uzerinden. state.students/receipts yalnizca
 // ekranin kopyasi; kaynak depo, her yazmadan sonra apply() ile tazeleniyor.
-const store = DataStore.createLocalStore({ core: window.AppCore, onPersist: scheduleAutoBackup });
+const store = DataStore.createSupabaseStore({
+  core: window.AppCore,
+  mapper: window.DataMapper,
+  supabaseLib: window.supabase,
+  config: window.SUPABASE_CONFIG,
+});
 
 const state = {
   students: [],
