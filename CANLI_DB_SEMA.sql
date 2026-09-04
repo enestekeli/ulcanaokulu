@@ -360,10 +360,14 @@ alter table public.receipt_counters enable row level security;
 alter table public.app_control      enable row level security;
 alter table public.settings         enable row level security;
 
--- profiles: herkes kendi profilini okur, admin hepsini yonetir.
-drop policy if exists profiles_self_read on public.profiles;
+-- profiles: iki ayri select policy. is_admin() -> can_use() zincirine bagimli tek
+-- policy kullanilirsa, can_use() hata firlattiginda kullanici kendi profilini okuyamaz.
+drop policy if exists profiles_self_read  on public.profiles;
+drop policy if exists profiles_admin_read on public.profiles;
 create policy profiles_self_read on public.profiles
-  for select to authenticated using (id = auth.uid() or public.is_admin());
+  for select to authenticated using (id = auth.uid());
+create policy profiles_admin_read on public.profiles
+  for select to authenticated using (public.is_admin());
 
 drop policy if exists profiles_admin_write on public.profiles;
 create policy profiles_admin_write on public.profiles

@@ -290,6 +290,24 @@ create policy schools_read on public.schools
 grant select on public.schools to authenticated;
 grant execute on function public.current_school_id() to authenticated;
 
+-- profiles: is_admin() -> can_use() zincirine bagli tek policy yerine iki ayri policy.
+-- "id = auth.uid()" can_use()'e bagimli degil; hata firlarsa kendi profilini okuyamaz.
+drop policy if exists profiles_self_read  on public.profiles;
+drop policy if exists profiles_admin_read on public.profiles;
+drop policy if exists profiles_admin_write on public.profiles;
+
+create policy profiles_self_read on public.profiles
+  for select to authenticated
+  using (id = auth.uid());
+
+create policy profiles_admin_read on public.profiles
+  for select to authenticated
+  using (public.is_admin());
+
+create policy profiles_admin_write on public.profiles
+  for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
 -- ============================================================= KURULUM NOTU
 --
 -- Her kullanici icin okul atamasini yapmayi unutmayin:
