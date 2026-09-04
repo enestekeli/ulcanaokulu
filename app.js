@@ -97,6 +97,7 @@ const els = {
   gateTitle: document.querySelector("#gateTitle"),
   gateDetail: document.querySelector("#gateDetail"),
   gateRetry: document.querySelector("#gateRetry"),
+  logoutBtn: document.querySelector("#logoutBtn"),
 };
 
 let autoBackupTimer = null;
@@ -1733,6 +1734,7 @@ function clearScreen() {
   state.students = [];
   state.receipts = [];
   state.openMonths = null;
+  state.role = null;
   render();
 }
 
@@ -1781,6 +1783,16 @@ async function openGate() {
   await startApp();
 }
 
+async function logout() {
+  await store.signOut();
+  clearScreen();
+  els.appShell.hidden = true;
+  els.loginPassword.value = "";
+  els.loginError.hidden = true;
+  showGate("login");
+  els.loginEmail.focus();
+}
+
 els.loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   els.loginError.hidden = true;
@@ -1800,6 +1812,8 @@ els.loginForm.addEventListener("submit", async (event) => {
     els.loginSubmit.textContent = "Giriş yap";
   }
 });
+
+els.logoutBtn.addEventListener("click", logout);
 
 els.gateRetry.addEventListener("click", async () => {
   els.gateRetry.disabled = true;

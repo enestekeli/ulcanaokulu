@@ -224,6 +224,8 @@ td.num {
 
 .sidebar-footer {
   margin-top: auto;
+  display: grid;
+  gap: 12px;
   padding: 0 6px;
 }
 
@@ -257,6 +259,24 @@ td.num {
   margin-top: 1px;
   color: #7e7e78;
   font-size: 11.5px;
+}
+
+.logout-button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--r-sm);
+  color: #deded9;
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.logout-button:hover {
+  color: #ffffff;
+  border-color: rgba(201, 168, 101, 0.36);
+  background: rgba(201, 168, 101, 0.1);
 }
 
 /* ---------------------------------------------- çalışma alanı */

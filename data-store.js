@@ -241,10 +241,9 @@ const DataStore = (() => {
 
     const client = lib.createClient(cfg.url, cfg.anonKey, {
       auth: {
-        persistSession: true,
+        persistSession: false,
         autoRefreshToken: true,
         detectSessionInUrl: false,
-        storageKey: "ulc_tahsilat_supabase_session",
       },
     });
 

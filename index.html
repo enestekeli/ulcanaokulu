@@ -77,10 +77,11 @@
           <div class="save-state">
             <i></i>
             <div>
-              <strong>Yedekli çalışıyor</strong>
+              <strong>Canlı DB aktif</strong>
               <span id="savedCount">0 öğrenci</span>
             </div>
           </div>
+          <button class="logout-button" type="button" id="logoutBtn">Çıkış yap</button>
         </div>
       </aside>
 
@@ -100,11 +101,11 @@
                 <button type="button" id="exportBtn">Excel listesi indir</button>
                 <button type="button" id="excelTemplateBtn">Boş Excel şablonu indir</button>
                 <button type="button" id="excelImportBtn">Dolu Excel yükle</button>
-                <button type="button" id="backupBtn">Yedek al</button>
+                <button type="button" id="backupBtn">JSON dışa aktar</button>
                 <button type="button" id="mockDataBtn">Mock veri yükle</button>
-                <button type="button" id="restoreBtn">Yedekten yükle</button>
+                <button type="button" id="restoreBtn">JSON'dan yükle</button>
                 <hr />
-                <button type="button" id="backupFolderLink">Otomatik yedek klasörü</button>
+                <button type="button" id="backupFolderLink">Yerel yedek klasörü</button>
               </div>
             </details>
             <button class="ghost-button" type="button" id="openBulkPaymentModal">Toplu ödeme</button>
@@ -140,9 +141,9 @@
         <section class="backup-strip" aria-label="Yedek durumu">
           <div>
             <strong>Veri yedekleme</strong>
-            <span id="backupStatus">Her değişiklikten sonra otomatik yedek hazırlanır.</span>
+            <span id="backupStatus">GitHub DB yedeği aktiftir. Buradaki buton yalnızca anlık JSON indirir.</span>
           </div>
-          <button class="small-button" type="button" id="quickBackupBtn">Yedek al</button>
+          <button class="small-button" type="button" id="quickBackupBtn">JSON indir</button>
         </section>
 
         <section class="panel" id="studentsView">
