@@ -11,7 +11,8 @@
     "test": "node tests/core.test.js",
     "build": "electron-builder --win nsis portable",
     "build:portable": "electron-builder --win portable",
-    "build:installer": "electron-builder --win nsis"
+    "build:installer": "electron-builder --win nsis",
+    "test:db": "bash tests/db/run.sh"
   },
   "devDependencies": {
     "electron": "^38.1.0",
