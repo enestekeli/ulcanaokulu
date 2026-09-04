@@ -341,10 +341,32 @@ const DataStore = (() => {
       }
     }
 
+    function subscribeToChanges(callback) {
+      if (typeof client.channel !== "function" || typeof callback !== "function") return () => {};
+
+      let timer = null;
+      const schedule = () => {
+        clearTimeout(timer);
+        timer = setTimeout(callback, 350);
+      };
+      const tables = ["students", "installments", "payments", "payment_lines", "app_control", "profiles"];
+      let channel = client.channel(`ulc-live-sync-${Date.now()}`);
+      tables.forEach((table) => {
+        channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, schedule);
+      });
+      channel.subscribe();
+
+      return () => {
+        clearTimeout(timer);
+        client.removeChannel(channel);
+      };
+    }
+
     return {
       kind: "supabase",
       client,
       snapshot,
+      subscribeToChanges,
 
       async getSession() {
         const { data, error } = await client.auth.getSession();

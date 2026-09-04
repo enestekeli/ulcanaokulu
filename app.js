@@ -101,6 +101,10 @@ const els = {
 };
 
 let autoBackupTimer = null;
+let stopLiveSync = null;
+let livePollTimer = null;
+let refreshInFlight = false;
+let pendingRemoteRefresh = false;
 
 // Depo her yazmadan sonra cagirir: localStorage tek basina kalici degil, disk
 // uzerine sessiz anlik yedek yazilir (yazma firtinasini onlemek icin gecikmeli).
@@ -129,6 +133,10 @@ function apply(result) {
   state.students = result.students;
   state.receipts = result.receipts;
   return result;
+}
+
+function anyModalOpen() {
+  return [els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].some((dialog) => dialog.open);
 }
 
 const numberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -1712,11 +1720,69 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+async function refreshFromStore({ force = false } = {}) {
+  if (els.gate.hidden === false || els.appShell.hidden) return;
+  if (anyModalOpen() && !force) {
+    pendingRemoteRefresh = true;
+    return;
+  }
+  if (refreshInFlight) {
+    pendingRemoteRefresh = true;
+    return;
+  }
+
+  refreshInFlight = true;
+  pendingRemoteRefresh = false;
+  try {
+    apply(await store.load());
+    await normalizeData();
+    render();
+    els.backupStatus.textContent = "Canlı DB senkron.";
+  } catch (error) {
+    if (String(error.message || "").includes("Kod ")) {
+      await openGate();
+      return;
+    }
+    els.backupStatus.textContent = "Canlı DB yenilenemedi. Bağlantıyı kontrol edin.";
+  } finally {
+    refreshInFlight = false;
+    if (pendingRemoteRefresh && !anyModalOpen()) {
+      pendingRemoteRefresh = false;
+      refreshFromStore({ force: true });
+    }
+  }
+}
+
+function stopSync() {
+  if (typeof stopLiveSync === "function") stopLiveSync();
+  stopLiveSync = null;
+  clearInterval(livePollTimer);
+  livePollTimer = null;
+  pendingRemoteRefresh = false;
+}
+
+function startSync() {
+  stopSync();
+  if (typeof store.subscribeToChanges === "function") {
+    stopLiveSync = store.subscribeToChanges(() => refreshFromStore());
+  }
+  livePollTimer = setInterval(() => refreshFromStore(), 3000);
+}
+
+window.addEventListener("focus", () => refreshFromStore({ force: true }));
+
+[els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
+  dialog.addEventListener("close", () => {
+    if (pendingRemoteRefresh) refreshFromStore({ force: true });
+  });
+});
+
 // Veri depodan gelir. Supabase surumunde burasi ag uzerinden okuyacak.
 async function startApp() {
   try {
     apply(await store.load());
     await normalizeData();
+    startSync();
   } catch (error) {
     await window.tahsilatApi.notify({
       type: "error",
@@ -1731,6 +1797,7 @@ async function startApp() {
 // Kapi kapandiginda ekrandaki veri de silinir. Aksi halde oturum sonradan
 // engellenirse kayitlar bellekte kalmaya devam ederdi.
 function clearScreen() {
+  stopSync();
   state.students = [];
   state.receipts = [];
   state.openMonths = null;
