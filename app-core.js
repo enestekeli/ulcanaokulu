@@ -26,8 +26,18 @@ const AppCore = (() => {
     "Taksit Sayısı",
   ];
 
+  // Kimlikler UUID: Supabase tablolarindaki uuid sutunlariyla uyumlu olmali.
+  // prefix imzada kaliyor ki cagri yerleri okunur kalsin, degere girmiyor.
   function uid(prefix) {
-    return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    // Eski ortamlar icin v4 bicimli yedek uretici.
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+      const rand = (Math.random() * 16) | 0;
+      const value = char === "x" ? rand : (rand & 0x3) | 0x8;
+      return value.toString(16);
+    });
   }
 
   function buildInstallments(totalFee, startMonth, count, baseYear = new Date().getFullYear()) {

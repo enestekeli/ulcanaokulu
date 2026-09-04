@@ -277,24 +277,29 @@ begin
     raise exception 'Tutar sifirdan buyuk olmali';
   end if;
 
-  -- Her satir, ilgili taksitin guncel kalanini asamaz. Istemci bayat veriyle
-  -- hesaplamissa burada 40001 ile geri doner; uygulama yenileyip tekrar dener.
+  -- Satirlarin bu ogrenciye ait taksitleri gostermesi sart.
   for v_line in select * from jsonb_array_elements(p_lines) loop
-    select s.remaining into v_remaining
-    from public.installment_state s
-    where s.id = (v_line ->> 'installment_id')::uuid
-      and s.student_id = p_student_id;
+    select 1 into v_remaining
+    from public.installments i
+    where i.id = (v_line ->> 'installment_id')::uuid
+      and i.student_id = p_student_id;
 
     if v_remaining is null then
       raise exception 'Taksit bulunamadi veya bu ogrenciye ait degil';
     end if;
-
-    if (v_line ->> 'amount')::integer > v_remaining then
-      raise exception 'Taksit bakiyesi asiliyor (kalan %, girilen %)',
-        v_remaining, (v_line ->> 'amount')::integer
-        using errcode = '40001';
-    end if;
   end loop;
+
+  -- SIRA ONEMLI: once yeniden dagitim uygulanir, sonra dogrulanir.
+  -- Uygulama tek bir taksite o taksitin tutarindan fazlasini yazabiliyor;
+  -- bu durumda taksit buyuyor ve kalan aylar yeniden bolunuyor. Dogrulama
+  -- dagitimdan once yapilirsa bu mesru odeme reddedilirdi.
+  if p_rebalance is not null and jsonb_array_length(p_rebalance) > 0 then
+    update public.installments i
+       set amount = (e ->> 'amount')::integer
+      from jsonb_array_elements(p_rebalance) e
+     where i.id = (e ->> 'installment_id')::uuid
+       and i.student_id = p_student_id;
+  end if;
 
   v_receipt_no := public.next_receipt_number();
 
@@ -306,26 +311,17 @@ begin
   select v_payment_id, (e ->> 'installment_id')::uuid, (e ->> 'amount')::integer
   from jsonb_array_elements(p_lines) e;
 
-  -- Taksit tutarlarinin yeniden dagitimi (yalnizca egitim taksitleri).
-  if p_rebalance is not null and jsonb_array_length(p_rebalance) > 0 then
-    update public.installments i
-       set amount = (e ->> 'amount')::integer
-      from jsonb_array_elements(p_rebalance) e
-     where i.id = (e ->> 'installment_id')::uuid
-       and i.student_id = p_student_id
-       and i.type = 'tuition';
+  -- Tek degismez kural, her sey uygulandiktan sonra: bir taksite odenen para
+  -- o taksitin tutarini asamaz. Hem fazla odemeyi hem bozuk yeniden dagitimi
+  -- yakalar. Ihlal varsa istemci bayat veriyle hesaplamis demektir.
+  select count(*) into v_bad
+  from public.installment_state s
+  where s.student_id = p_student_id
+    and s.paid_amount > s.amount;
 
-    -- Her zaman gecerli olan kural: bir taksitin tutari, o taksite odenmis
-    -- paranin altina dusemez. (Taksitler toplami = egitim ucreti kurali
-    -- degismez degil; taksit duzenleyici farkli toplama izin veriyor.)
-    select count(*) into v_bad
-    from public.installment_state s
-    where s.student_id = p_student_id
-      and s.amount < s.paid_amount;
-
-    if v_bad > 0 then
-      raise exception 'Yeniden dagitim gecersiz: % taksitin tutari odenen tutarin altina dustu', v_bad;
-    end if;
+  if v_bad > 0 then
+    raise exception 'Odenen tutar taksit tutarini asiyor (% taksit). Ekrani yenileyip tekrar deneyin.', v_bad
+      using errcode = '40001';
   end if;
 
   return query select v_payment_id, v_receipt_no;

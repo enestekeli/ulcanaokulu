@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node tests/core.test.js && node tests/store.test.js",
+    "test": "node tests/core.test.js && node tests/store.test.js && node tests/mapper.test.js",
     "build": "electron-builder --win nsis portable",
     "build:portable": "electron-builder --win portable",
     "build:installer": "electron-builder --win nsis",
@@ -27,6 +27,7 @@
       "app.js",
       "app-core.js",
       "data-store.js",
+      "data-mapper.js",
       "main.js",
       "preload.js",
       "package.json",

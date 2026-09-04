@@ -34,6 +34,8 @@ echo "--- mantik testleri ---"
 run 02-mantik.sql 2>&1 | sed 's/^psql.*NOTICE:  //'
 echo "--- guvenlik testleri ---"
 run 03-guvenlik.sql 2>&1 | sed 's/^psql.*NOTICE:  //'
+echo "--- uctan uca gidis-donus (mapper <-> gercek DB) ---"
+node "$ROOT/tests/db/04-roundtrip.js" "$NAME"
 echo "--- sema iki kez calistirilabiliyor mu ---"
 run CANLI_DB_SEMA.sql 2>&1 | grep -v NOTICE || true
 echo "OK"

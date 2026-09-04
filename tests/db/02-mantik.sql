@@ -155,5 +155,44 @@ begin
   if n <> 1 then raise exception 'FAIL: iptal edilen odeme silinmis'; end if;
   raise notice 'PASS  iptal odemeyi silmiyor, odenen tutar kendiliginden dusuyor';
 
+  ------------------------- 9. tek taksite fazla odeme + yeniden dagitim
+  -- Uygulamanin gercek davranisi: 90000'lik plan 3x30000. Ilk aya 50000
+  -- yazilinca o ay 50000'e buyur, kalan 40000 sonraki iki aya bolunur.
+  declare
+    s2   uuid;
+    a_id uuid; b_id uuid; c_id uuid;
+    toplam integer;
+  begin
+    insert into public.students (name, total_fee, start_month, created_by)
+    values ('Fazla Odeme', 90000, 8, admin_id) returning id into s2;
+    insert into public.installments (student_id, month_index, due_year, amount)
+    values (s2, 8, 2026, 30000) returning id into a_id;
+    insert into public.installments (student_id, month_index, due_year, amount)
+    values (s2, 9, 2026, 30000) returning id into b_id;
+    insert into public.installments (student_id, month_index, due_year, amount)
+    values (s2, 10, 2026, 30000) returning id into c_id;
+
+    perform public.record_payment(
+      s2, 'Nakit', 'fazla odeme',
+      jsonb_build_array(jsonb_build_object('installment_id', a_id, 'amount', 50000)),
+      jsonb_build_array(
+        jsonb_build_object('installment_id', a_id, 'amount', 50000),
+        jsonb_build_object('installment_id', b_id, 'amount', 20000),
+        jsonb_build_object('installment_id', c_id, 'amount', 20000)
+      )
+    );
+
+    select amount into toplam from public.installments where id = a_id;
+    if toplam <> 50000 then raise exception 'FAIL: odenen ay buyumedi (%)', toplam; end if;
+
+    select sum(amount) into toplam from public.installments where student_id = s2;
+    if toplam <> 90000 then raise exception 'FAIL: plan toplami korunmadi (%)', toplam; end if;
+
+    select remaining into toplam from public.installment_state where id = a_id;
+    if toplam <> 0 then raise exception 'FAIL: odenen ayin kalani sifir olmali (%)', toplam; end if;
+
+    raise notice 'PASS  tek taksite fazla odeme kabul ediliyor, kalan aylar yeniden bolunuyor';
+  end;
+
   raise notice '--- mantik testleri tamam ---';
 end $test$;
