@@ -7,13 +7,17 @@ const {
   uid,
   monthNames,
   buildInstallments,
+  buildStationeryInstallment,
   installmentRemaining,
   studentTotals,
   unpaidInstallments,
   installmentStatus,
   studentStatus,
   installmentLabel,
+  localDateKey,
+  localDateLabel,
   buildPaymentDistribution,
+  rebalanceInstallmentsAfterPayment,
   fileSafeName,
   receiptFileBase,
   nextReceiptNumber: getNextReceiptNumber,
@@ -35,6 +39,7 @@ const els = {
   savedCount: document.querySelector("#savedCount"),
   navStudents: document.querySelector("#navStudents"),
   navOverdue: document.querySelector("#navOverdue"),
+  navDaily: document.querySelector("#navDaily"),
   navReceipts: document.querySelector("#navReceipts"),
   periodLabel: document.querySelector("#periodLabel"),
   overdueFigure: document.querySelector("#overdueFigure"),
@@ -49,6 +54,13 @@ const els = {
   overdueCount: document.querySelector("#overdueCount"),
   studentRows: document.querySelector("#studentRows"),
   installmentList: document.querySelector("#installmentList"),
+  dailyDate: document.querySelector("#dailyDate"),
+  dailyTotal: document.querySelector("#dailyTotal"),
+  dailyCount: document.querySelector("#dailyCount"),
+  dailyCash: document.querySelector("#dailyCash"),
+  dailyTransfer: document.querySelector("#dailyTransfer"),
+  dailyCard: document.querySelector("#dailyCard"),
+  dailyCollectionList: document.querySelector("#dailyCollectionList"),
   receiptList: document.querySelector("#receiptList"),
   searchInput: document.querySelector("#searchInput"),
   studentStatusFilter: document.querySelector("#studentStatusFilter"),
@@ -67,8 +79,10 @@ const els = {
   monthsList: document.querySelector("#monthsList"),
   deleteStudentBtn: document.querySelector("#deleteStudentBtn"),
   paymentSummary: document.querySelector("#paymentSummary"),
+  paymentKindButtons: document.querySelectorAll("[data-payment-kind]"),
   bulkStudentId: document.querySelector("#bulkStudentId"),
   bulkPaymentSummary: document.querySelector("#bulkPaymentSummary"),
+  installmentEditor: document.querySelector("#installmentEditor"),
 };
 
 function load(key, fallback) {
@@ -146,7 +160,29 @@ function normalizeData() {
         item.month = monthNames[item.monthIndex];
         changed = true;
       }
+      if (!item.type) {
+        item.type = "tuition";
+        changed = true;
+      }
     });
+    if (!Number.isFinite(Number(student.stationeryFee))) {
+      student.stationeryFee = 0;
+      changed = true;
+    }
+    const stationeryInstallment = student.installments.find((item) => item.type === "stationery");
+    if (stationeryInstallment) {
+      const stationeryFee = Number(stationeryInstallment.amount || 0);
+      if (Number(student.stationeryFee || 0) !== stationeryFee) {
+        student.stationeryFee = stationeryFee;
+        changed = true;
+      }
+    } else if (Number(student.stationeryFee || 0) > 0) {
+      const item = buildStationeryInstallment(Number(student.stationeryFee || 0), Number(student.startMonth || 0), currentYear);
+      if (item) {
+        student.installments.push(item);
+        changed = true;
+      }
+    }
   });
   if (changed) persist();
 }
@@ -163,11 +199,36 @@ function statusLabel(status) {
   return "Açık";
 }
 
+function installmentTypeLabel(item) {
+  return item?.type === "stationery" ? "Kırtasiye" : "Eğitim";
+}
+
+function installmentKind(item) {
+  return item?.type === "stationery" ? "stationery" : "tuition";
+}
+
+function studentCategoryTotals(student) {
+  return (student.installments || []).reduce(
+    (acc, item) => {
+      const bucket = item.type === "stationery" ? "stationery" : "tuition";
+      acc[bucket].total += Number(item.amount || 0);
+      acc[bucket].paid += Number(item.paidAmount || 0);
+      acc[bucket].remaining += installmentRemaining(item);
+      return acc;
+    },
+    {
+      tuition: { total: 0, paid: 0, remaining: 0 },
+      stationery: { total: 0, paid: 0, remaining: 0 },
+    }
+  );
+}
+
 function render() {
   renderMetrics();
   renderStudents();
   renderPaymentFilter();
   renderInstallments();
+  renderDailyCollections();
   renderReceipts();
 }
 
@@ -194,6 +255,7 @@ function renderMetrics() {
   els.navStudents.textContent = state.students.length || "";
   els.navReceipts.textContent = state.receipts.length || "";
   els.navOverdue.textContent = totals.overdue || "";
+  els.navDaily.textContent = getDailyRows(new Date()).length || "";
 
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
   els.collectionBar.style.width = `${ratio}%`;
@@ -221,7 +283,7 @@ function renderStudents() {
 
   if (!rows.length) {
     els.studentRows.innerHTML = `
-      <tr><td colspan="8">
+      <tr><td colspan="9">
         <div class="empty">
           ${
             state.students.length
@@ -239,6 +301,7 @@ function renderStudents() {
   els.studentRows.innerHTML = rows
     .map((student) => {
       const totals = studentTotals(student);
+      const categoryTotals = studentCategoryTotals(student);
       const openInstallments = unpaidInstallments(student);
       const status = studentStatus(student);
       const hasOverdue = status === "overdue";
@@ -276,7 +339,8 @@ function renderStudents() {
             </div>
           </td>
           <td class="num"><span class="money ${totals.paid ? "" : "zero"}">${currency(totals.paid)}</span></td>
-          <td class="num"><span class="money ${totals.remaining ? "due" : "zero"}">${currency(totals.remaining)}</span></td>
+          <td class="num"><span class="money ${categoryTotals.tuition.remaining ? "due" : "zero"}">${currency(categoryTotals.tuition.remaining)}</span></td>
+          <td class="num"><span class="money ${categoryTotals.stationery.remaining ? "due" : "zero"}">${currency(categoryTotals.stationery.remaining)}</span></td>
           <td><span class="status ${status}">${statusLabel(status)}</span></td>
           <td class="actions-cell">
             <div class="row-actions">
@@ -308,7 +372,7 @@ function openMonthsModal(studentId) {
           return `
             <article class="month-row">
               <div>
-                <strong>${escapeHtml(item.month)} ${item.dueYear}</strong>
+                <strong>${escapeHtml(installmentLabel(item))}</strong>
                 <span class="status ${status}">${statusLabel(status)}</span>
               </div>
               <div class="month-amount">${currency(remaining)}</div>
@@ -409,6 +473,7 @@ function renderInstallments() {
       const body = `<div class="group-body">
         <div class="row list-head">
           <div>Öğrenci</div>
+          <div>Dönem</div>
           <div class="right">Taksit</div>
           <div class="right">Ödenen</div>
           <div class="right">Kalan</div>
@@ -422,6 +487,7 @@ function renderInstallments() {
             return `
               <div class="row">
                 <div class="cell"><strong>${escapeHtml(student.name)}</strong></div>
+                <div class="cell"><div class="value muted">${escapeHtml(installmentLabel(item))}</div></div>
                 <div class="cell right"><div class="value">${currency(item.amount)}</div></div>
                 <div class="cell right"><div class="value ${item.paidAmount ? "" : "muted"}">${currency(
               item.paidAmount
@@ -463,6 +529,94 @@ function renderInstallments() {
       else state.openMonths.delete(key);
     });
   });
+}
+
+function selectedDailyDate() {
+  return els.dailyDate.value || localDateKey(new Date());
+}
+
+function getDailyRows(date = selectedDailyDate()) {
+  const key = localDateKey(date);
+  return state.receipts
+    .filter((receipt) => localDateKey(receipt.date) === key)
+    .map((receipt) => {
+      const student = state.students.find((item) => item.name === receipt.studentName) || {};
+      return {
+        studentId: student.id || "",
+        studentName: receipt.studentName,
+        motherName: student.motherName || "",
+        motherPhone: student.motherPhone || "",
+        fatherName: student.fatherName || "",
+        fatherPhone: student.fatherPhone || "",
+        period: receipt.period || `${receipt.month} ${String(receipt.dueYear ?? "")}`.trim(),
+        amount: Number(receipt.amount || 0),
+        method: receipt.method || "-",
+        note: receipt.note || "",
+        paidAt: localDateLabel(receipt.date),
+        receiptNumber: receipt.number || "",
+      };
+    })
+    .sort((a, b) => a.studentName.localeCompare(b.studentName, "tr-TR") || a.receiptNumber.localeCompare(b.receiptNumber, "tr-TR"));
+}
+
+function dailyTotals(rows) {
+  return rows.reduce(
+    (acc, row) => {
+      acc.total += Number(row.amount || 0);
+      acc.count += 1;
+      if (row.method === "Nakit") acc.cash += Number(row.amount || 0);
+      if (row.method === "Havale/EFT") acc.transfer += Number(row.amount || 0);
+      if (row.method === "Kredi kartı") acc.card += Number(row.amount || 0);
+      return acc;
+    },
+    { total: 0, count: 0, cash: 0, transfer: 0, card: 0 }
+  );
+}
+
+function renderDailyCollections() {
+  const rows = getDailyRows();
+  const totals = dailyTotals(rows);
+
+  els.dailyTotal.textContent = currency(totals.total);
+  els.dailyCount.textContent = totals.count;
+  els.dailyCash.textContent = currency(totals.cash);
+  els.dailyTransfer.textContent = currency(totals.transfer);
+  els.dailyCard.textContent = currency(totals.card);
+
+  if (!rows.length) {
+    els.dailyCollectionList.innerHTML = `
+      <div class="empty">
+        <strong>Bu tarihte tahsilat yok</strong>
+        <p>${escapeHtml(localDateLabel(selectedDailyDate()))} için kaydedilmiş ödeme bulunmuyor.</p>
+      </div>`;
+    return;
+  }
+
+  const head = `
+    <div class="row daily-row list-head">
+      <div>Öğrenci</div>
+      <div>Dönem</div>
+      <div class="right">Tutar</div>
+      <div>Yöntem</div>
+      <div>Veli telefonu</div>
+      <div>Not</div>
+    </div>`;
+
+  els.dailyCollectionList.innerHTML =
+    head +
+    rows
+      .map(
+        (row) => `
+        <div class="row daily-row">
+          <div class="cell"><strong>${escapeHtml(row.studentName)}</strong></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.period)}</div></div>
+          <div class="cell right"><div class="value">${currency(row.amount)}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.method)}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.motherPhone || row.fatherPhone || "-")}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.note || "-")}</div></div>
+        </div>`
+      )
+      .join("");
 }
 
 function renderReceipts() {
@@ -513,21 +667,141 @@ function renderReceipts() {
 }
 
 function openStudentModal(student) {
+  const tuitionInstallments = (student?.installments || []).filter((item) => item.type !== "stationery");
   els.studentForm.reset();
   document.querySelector("#studentId").value = student?.id || "";
   document.querySelector("#studentName").value = student?.name || "";
   document.querySelector("#totalFee").value = student?.totalFee || "";
+  document.querySelector("#stationeryFee").value = student?.stationeryFee || "";
   document.querySelector("#motherName").value = student?.motherName || "";
   document.querySelector("#motherPhone").value = student?.motherPhone || "";
   document.querySelector("#fatherName").value = student?.fatherName || "";
   document.querySelector("#fatherPhone").value = student?.fatherPhone || "";
   document.querySelector("#startMonth").value = student?.startMonth ?? 9;
-  document.querySelector("#installmentCount").value = student?.installments?.length || 9;
+  document.querySelector("#installmentCount").value = tuitionInstallments.length || 9;
   els.modalTitle.textContent = student ? "Öğrenciyi düzenle" : "Öğrenci ekle";
   els.deleteStudentBtn.hidden = !student;
   updatePlanPreview();
+  renderInstallmentEditor(tuitionInstallments.length ? tuitionInstallments : null, { useExistingAmounts: true });
   els.studentModal.showModal();
   document.querySelector("#studentName").focus();
+}
+
+function buildStudentStationeryInstallments(current, stationeryFee, startMonth) {
+  const existing = (current?.installments || []).find((item) => item.type === "stationery");
+  if (!(stationeryFee > 0)) return [];
+
+  const item = existing || buildStationeryInstallment(stationeryFee, startMonth, currentYear);
+  const paidAmount = Number(item.paidAmount || 0);
+  return [
+    {
+      ...item,
+      monthIndex: Number(startMonth),
+      dueYear: item.dueYear || currentYear,
+      month: monthNames[Number(startMonth)],
+      amount: Math.max(stationeryFee, paidAmount),
+      type: "stationery",
+    },
+  ];
+}
+
+function installmentEditorKey(item) {
+  return `${item.monthIndex}-${item.dueYear}`;
+}
+
+function updateInstallmentEditorTotal() {
+  const total = Number(document.querySelector("#totalFee").value);
+  const totalDraft = [...els.installmentEditor.querySelectorAll(".installment-amount")].reduce(
+    (sum, input) => sum + Number(input.value || 0),
+    0
+  );
+  const totalNode = els.installmentEditor.querySelector(".installment-editor-total");
+  if (!totalNode) return;
+  const delta = totalDraft - total;
+  totalNode.classList.toggle("warn", delta !== 0);
+  totalNode.textContent = `Toplam ${currency(totalDraft)}${delta ? ` · fark ${currency(Math.abs(delta))}` : ""}`;
+}
+
+function renderInstallmentEditor(sourceInstallments = null, options = {}) {
+  const { useExistingAmounts = true } = options;
+  const total = Number(document.querySelector("#totalFee").value);
+  const count = Number(document.querySelector("#installmentCount").value);
+  const startMonth = Number(document.querySelector("#startMonth").value);
+  const currentStudentId = document.querySelector("#studentId").value;
+  const currentStudent = state.students.find((student) => student.id === currentStudentId);
+  const installments = sourceInstallments || currentStudent?.installments?.filter((item) => item.type !== "stationery") || null;
+
+  if (!(total > 0) || !(count > 0)) {
+    els.installmentEditor.innerHTML = "";
+    return;
+  }
+
+  const generated = buildInstallments(total, startMonth, count);
+  const existingByKey = new Map((installments || []).map((item) => [installmentEditorKey(item), item]));
+  const rows = generated.map((item) => {
+    const key = installmentEditorKey(item);
+    const existing = existingByKey.get(key);
+    const paidAmount = Number(existing?.paidAmount || 0);
+    return {
+      ...item,
+      id: existing?.id || item.id,
+      amount: useExistingAmounts ? Number(existing?.amount || item.amount) : item.amount,
+      paidAmount,
+      paidAt: existing?.paidAt || null,
+      method: existing?.method || null,
+      note: existing?.note || "",
+    };
+  });
+  const totalDraft = rows.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const delta = totalDraft - total;
+  const totalTone = delta === 0 ? "" : " warn";
+
+  els.installmentEditor.innerHTML = `
+    <div class="installment-editor-head">
+      <strong>Taksit tutarları</strong>
+      <span class="installment-editor-total${totalTone}">Toplam ${currency(totalDraft)}${delta ? ` · fark ${currency(Math.abs(delta))}` : ""}</span>
+    </div>
+    <div class="installment-editor-list">
+      ${rows
+        .map((item) => {
+          const key = installmentEditorKey(item);
+          return `
+            <label class="installment-edit-row">
+              <span>
+                <strong>${escapeHtml(installmentLabel(item))}</strong>
+                ${item.paidAmount ? `<em>${currency(item.paidAmount)} ödenmiş</em>` : ""}
+              </span>
+              <div class="input-affix">
+                <input class="installment-amount" data-key="${key}" data-id="${item.id}" data-month-index="${item.monthIndex}"
+                  data-due-year="${item.dueYear}" data-month="${escapeHtml(item.month)}" data-paid-amount="${item.paidAmount}"
+                  data-paid-at="${escapeHtml(item.paidAt || "")}" data-method="${escapeHtml(item.method || "")}"
+                  data-note="${escapeHtml(item.note || "")}" type="number" min="${item.paidAmount}" step="1" value="${item.amount}" />
+                <span>₺</span>
+              </div>
+            </label>`;
+        })
+        .join("")}
+    </div>
+  `;
+
+  els.installmentEditor.querySelectorAll(".installment-amount").forEach((input) => {
+    input.addEventListener("input", updateInstallmentEditorTotal);
+  });
+}
+
+function readInstallmentEditor() {
+  return [...els.installmentEditor.querySelectorAll(".installment-amount")].map((input) => ({
+    id: input.dataset.id || uid("ins"),
+    monthIndex: Number(input.dataset.monthIndex),
+    dueYear: Number(input.dataset.dueYear),
+    month: input.dataset.month,
+    type: "tuition",
+    amount: Number(input.value),
+    paidAmount: Number(input.dataset.paidAmount || 0),
+    paidAt: input.dataset.paidAt || null,
+    method: input.dataset.method || null,
+    note: input.dataset.note || "",
+  }));
 }
 
 async function saveStudent(event) {
@@ -535,13 +809,69 @@ async function saveStudent(event) {
   const id = document.querySelector("#studentId").value || uid("stu");
   const current = state.students.find((student) => student.id === id);
   const totalFee = Number(document.querySelector("#totalFee").value);
+  const stationeryFee = Number(document.querySelector("#stationeryFee").value || 0);
   const startMonth = Number(document.querySelector("#startMonth").value);
   const installmentCount = Number(document.querySelector("#installmentCount").value);
+  const editedInstallments = readInstallmentEditor();
+
+  if (!Number.isFinite(stationeryFee) || stationeryFee < 0) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Kırtasiye tutarı geçersiz",
+      message: "Kırtasiye tutarı boş, sıfır veya pozitif sayı olmalı.",
+    });
+    return;
+  }
+
+  if (editedInstallments.length !== installmentCount) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Taksit planı eksik",
+      message: "Taksit tutarları oluşturulamadı.",
+      detail: "Taksit sayısını kontrol edip tekrar deneyin.",
+    });
+    return;
+  }
+
+  const invalid = editedInstallments.find(
+    (item) => !Number.isFinite(item.amount) || item.amount < 0 || Number(item.amount) < Number(item.paidAmount || 0)
+  );
+  if (invalid) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Taksit tutarı geçersiz",
+      message: `${installmentLabel(invalid)} taksiti ${currency(invalid.paidAmount)} ödenmiş görünüyor.`,
+      detail: "Taksit tutarı, o taksite daha önce işlenen ödeme tutarından düşük olamaz.",
+    });
+    return;
+  }
+
+  const installmentTotal = editedInstallments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  if (installmentTotal !== totalFee) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Taksit toplamı tutmuyor",
+      message: `Taksitlerin toplamı ${currency(installmentTotal)}, öğrenci toplam tutarı ${currency(totalFee)}.`,
+      detail: "Kaydetmeden önce taksit tutarlarını toplam tutarla eşitleyin.",
+    });
+    return;
+  }
+
+  const currentStationery = (current?.installments || []).find((item) => item.type === "stationery");
+  if (currentStationery && stationeryFee < Number(currentStationery.paidAmount || 0)) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Kırtasiye tutarı geçersiz",
+      message: `Kırtasiye için ${currency(currentStationery.paidAmount)} ödeme işlenmiş.`,
+      detail: "Kırtasiye tutarı, daha önce işlenen ödeme tutarından düşük olamaz.",
+    });
+    return;
+  }
 
   const keepInstallments = Boolean(
     current &&
       current.totalFee === totalFee &&
-      current.installments.length === installmentCount &&
+      current.installments.filter((item) => item.type !== "stationery").length === installmentCount &&
       current.startMonth === startMonth
   );
 
@@ -569,8 +899,9 @@ async function saveStudent(event) {
     fatherName: document.querySelector("#fatherName").value.trim(),
     fatherPhone: document.querySelector("#fatherPhone").value.trim(),
     totalFee,
+    stationeryFee,
     startMonth,
-    installments: keepInstallments ? current.installments : buildInstallments(totalFee, startMonth, installmentCount),
+    installments: [...editedInstallments, ...buildStudentStationeryInstallments(current, stationeryFee, startMonth)],
   };
 
   const index = state.students.findIndex((item) => item.id === id);
@@ -609,25 +940,70 @@ function openPaymentModal(studentId, installmentId) {
   const student = state.students.find((item) => item.id === studentId);
   if (!student) return;
 
-  const installment = installmentId
-    ? student.installments.find((item) => item.id === installmentId)
-    : student.installments.find((item) => installmentStatus(item) !== "paid");
+  const selectedInstallment = installmentId ? student.installments.find((item) => item.id === installmentId) : null;
+  const categoryTotals = studentCategoryTotals(student);
+  const defaultKind = selectedInstallment
+    ? installmentKind(selectedInstallment)
+    : categoryTotals.tuition.remaining > 0
+      ? "tuition"
+      : "stationery";
+  const installment = selectedInstallment || findPaymentInstallment(student, defaultKind);
   if (!installment) return;
   if (els.monthsModal?.open) els.monthsModal.close();
 
+  renderPaymentKindButtons(student, installmentKind(installment));
+  renderPaymentSummary(student, installment);
+  els.paymentModal.showModal();
+}
+
+function findPaymentInstallment(student, kind) {
+  const now = new Date();
+  const matchesKind = (item) => (kind === "stationery" ? item.type === "stationery" : item.type !== "stationery");
+  const currentMonth = (student.installments || []).find(
+    (item) =>
+      matchesKind(item) &&
+      Number(item.dueYear) === now.getFullYear() &&
+      Number(item.monthIndex) === now.getMonth() &&
+      installmentRemaining(item) > 0
+  );
+  if (currentMonth) return currentMonth;
+  return unpaidInstallments(student).find(matchesKind) || null;
+}
+
+function renderPaymentKindButtons(student, activeKind) {
+  const categoryTotals = studentCategoryTotals(student);
+  els.paymentKindButtons.forEach((button) => {
+    const kind = button.dataset.paymentKind;
+    const remaining = kind === "stationery" ? categoryTotals.stationery.remaining : categoryTotals.tuition.remaining;
+    button.classList.toggle("active", kind === activeKind);
+    button.disabled = remaining <= 0;
+  });
+}
+
+function renderPaymentSummary(student, installment) {
+  const categoryTotals = studentCategoryTotals(student);
   const remaining = installmentRemaining(installment);
+  const selectedCategory = installment.type === "stationery" ? categoryTotals.stationery : categoryTotals.tuition;
+  const payableTotal = selectedCategory.remaining;
   document.querySelector("#paymentStudentId").value = student.id;
   document.querySelector("#paymentInstallmentId").value = installment.id;
   const amountInput = document.querySelector("#paymentAmount");
-  amountInput.value = remaining;
-  amountInput.max = remaining;
+  amountInput.value = remaining || "";
+  amountInput.max = payableTotal;
   document.querySelector("#paymentMethod").value = "Nakit";
   document.querySelector("#paymentNote").value = "";
   els.paymentSummary.innerHTML = `
     <strong>${escapeHtml(student.name)}</strong>
-    <p>${escapeHtml(installment.month)} ${installment.dueYear} taksiti: ${currency(installment.amount)} / kalan ${currency(remaining)}</p>
+    <div class="payment-type-line">
+      <span>${escapeHtml(installmentTypeLabel(installment))}</span>
+      <p>${escapeHtml(installmentLabel(installment))}: ${currency(installment.amount)} / kalan ${currency(remaining)}</p>
+    </div>
+    <div class="payment-balance-grid">
+      <div><span>Eğitim kalan</span><strong>${currency(categoryTotals.tuition.remaining)}</strong></div>
+      <div><span>Kırtasiye kalan</span><strong>${currency(categoryTotals.stationery.remaining)}</strong></div>
+    </div>
+    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Girilen tutar bu ödeme olarak yazılır; eğitim ödemelerinde eğitim kalanı açık aylara yeniden paylaştırılır.</p>
   `;
-  els.paymentModal.showModal();
 }
 
 async function savePayment(event) {
@@ -636,30 +1012,36 @@ async function savePayment(event) {
   const installment = student?.installments.find((item) => item.id === document.querySelector("#paymentInstallmentId").value);
   if (!student || !installment) return;
 
-  const remaining = installmentRemaining(installment);
+  const categoryTotals = studentCategoryTotals(student);
+  const payableTotal = installment.type === "stationery" ? categoryTotals.stationery.remaining : categoryTotals.tuition.remaining;
   const entered = Number(document.querySelector("#paymentAmount").value);
 
   if (!Number.isFinite(entered) || entered <= 0) return;
 
-  // Taksite yazılan tutar kalan bakiyeyle sınırlı; makbuz da bu tutarı
-  // göstermeli, yoksa makbuz gerçekte tahsil edilenden fazlasını belgeler.
-  if (entered > remaining) {
+  if (entered > payableTotal) {
     await window.tahsilatApi.notify({
       type: "warning",
-      title: "Tutar taksit bakiyesini aşıyor",
-      message: `Bu taksitin kalan bakiyesi ${currency(remaining)}.`,
-      detail: `Girilen ${currency(
-        entered
-      )} kaydedilemez. Tutarı bakiyeye düşürüp tekrar deneyin; kalan ödemeyi diğer taksitlere ayrı ayrı işleyebilirsiniz.`,
+      title: "Tutar açık bakiyeyi aşıyor",
+      message: `${installmentTypeLabel(installment)} bakiyesi ${currency(payableTotal)}.`,
+      detail: `Girilen ${currency(entered)} kaydedilemez. Tutarı açık bakiyeye düşürüp tekrar deneyin.`,
     });
     return;
   }
 
   const amount = entered;
+  const method = document.querySelector("#paymentMethod").value;
+  const note = document.querySelector("#paymentNote").value.trim();
+  const paidAt = new Date().toLocaleDateString("tr-TR");
   installment.paidAmount = Number(installment.paidAmount || 0) + amount;
-  installment.paidAt = new Date().toLocaleDateString("tr-TR");
-  installment.method = document.querySelector("#paymentMethod").value;
-  installment.note = document.querySelector("#paymentNote").value.trim();
+  installment.paidAt = paidAt;
+  installment.method = method;
+  installment.note = note;
+  if (Number(installment.paidAmount || 0) > Number(installment.amount || 0)) {
+    installment.amount = Number(installment.paidAmount || 0);
+  }
+  if (installment.type !== "stationery") {
+    rebalanceInstallmentsAfterPayment(student, installment.id);
+  }
 
   const receipt = {
     id: uid("rec"),
@@ -669,10 +1051,10 @@ async function savePayment(event) {
     dueYear: installment.dueYear,
     period: installmentLabel(installment),
     amount,
-    method: installment.method,
-    note: installment.note,
-    date: new Date().toLocaleDateString("tr-TR"),
-    lineItems: [{ month: installment.month, dueYear: installment.dueYear, amount }],
+    method,
+    note,
+    date: paidAt,
+    lineItems: [{ month: installment.month, dueYear: installment.dueYear, type: installment.type, amount }],
   };
   state.receipts.unshift(receipt);
 
@@ -766,6 +1148,7 @@ async function saveBulkPayment(event) {
     lineItems: distribution.map(({ item, amount }) => ({
       month: item.month,
       dueYear: item.dueYear,
+      type: item.type,
       amount,
     })),
   };
@@ -836,7 +1219,7 @@ function receiptHtml(receipt) {
               ${lineItems
                 .map(
                   (line) =>
-                    `<tr><td>${escapeHtml(line.month)} ${escapeHtml(line.dueYear || "")}</td><td>${currency(line.amount)}</td></tr>`
+                    `<tr><td>${escapeHtml(installmentLabel(line))}</td><td>${currency(line.amount)}</td></tr>`
                 )
                 .join("")}
             </tbody>
@@ -877,9 +1260,130 @@ async function saveReceiptWord(receiptId) {
   });
 }
 
+function dailyReportPayload() {
+  const date = selectedDailyDate();
+  const rows = getDailyRows();
+  return {
+    date,
+    dateLabel: localDateLabel(date),
+    totals: dailyTotals(rows),
+    rows,
+  };
+}
+
+function dailyReportHtml(report) {
+  return `
+    <!doctype html>
+    <html lang="tr">
+      <head>
+        <meta charset="UTF-8">
+        <title>Günlük Tahsilat Raporu</title>
+        <style>
+          @page { size: A4; margin: 14mm; }
+          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
+          h1 { margin: 0; font-size: 26px; letter-spacing: 0; }
+          .muted { color: #596273; }
+          .top { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid #151922; padding-bottom: 18px; }
+          .date { text-align: right; font-size: 14px; }
+          .summary { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 20px 0; }
+          .box { border: 1px solid #d8dde6; padding: 10px; }
+          .box span { display: block; color: #596273; font-size: 11px; margin-bottom: 5px; }
+          .box strong { font-size: 16px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+          th, td { border-bottom: 1px solid #d8dde6; padding: 9px 7px; text-align: left; font-size: 12px; }
+          th { color: #596273; font-size: 10.5px; text-transform: uppercase; }
+          td.num, th.num { text-align: right; }
+          .empty { margin-top: 28px; padding: 24px; border: 1px solid #d8dde6; text-align: center; color: #596273; }
+        </style>
+      </head>
+      <body>
+        <section>
+          <div class="top">
+            <div>
+              <h1>Günlük Tahsilat Raporu</h1>
+              <p class="muted">Alınan ödeme kayıtları</p>
+            </div>
+            <div class="date"><strong>${escapeHtml(report.dateLabel)}</strong></div>
+          </div>
+          <div class="summary">
+            <div class="box"><span>Toplam</span><strong>${currency(report.totals.total)}</strong></div>
+            <div class="box"><span>Adet</span><strong>${report.totals.count}</strong></div>
+            <div class="box"><span>Nakit</span><strong>${currency(report.totals.cash)}</strong></div>
+            <div class="box"><span>Havale/EFT</span><strong>${currency(report.totals.transfer)}</strong></div>
+            <div class="box"><span>Kredi kartı</span><strong>${currency(report.totals.card)}</strong></div>
+          </div>
+          ${
+            report.rows.length
+              ? `<table>
+                  <thead>
+                    <tr>
+                      <th>Öğrenci</th>
+                      <th>Dönem</th>
+                      <th class="num">Tutar</th>
+                      <th>Yöntem</th>
+                      <th>Veli telefonu</th>
+                      <th>Not</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${report.rows
+                      .map(
+                        (row) => `
+                        <tr>
+                          <td>${escapeHtml(row.studentName)}</td>
+                          <td>${escapeHtml(row.period)}</td>
+                          <td class="num">${currency(row.amount)}</td>
+                          <td>${escapeHtml(row.method)}</td>
+                          <td>${escapeHtml(row.motherPhone || row.fatherPhone || "-")}</td>
+                          <td>${escapeHtml(row.note || "-")}</td>
+                        </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>`
+              : `<div class="empty">Bu tarihte tahsilat kaydı bulunmuyor.</div>`
+          }
+        </section>
+      </body>
+    </html>
+  `;
+}
+
+async function exportDailyPdf() {
+  const report = dailyReportPayload();
+  const result = await window.tahsilatApi.saveDailyPdf({
+    html: dailyReportHtml(report),
+    fileName: `gunluk-tahsilat-${report.date}.pdf`,
+  });
+  if (result?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "PDF kaydedilemedi",
+      message: "Günlük tahsilat PDF'i oluşturulurken hata oluştu.",
+      detail: result.error,
+    });
+  }
+}
+
+async function exportDailyExcel() {
+  const report = dailyReportPayload();
+  const result = await window.tahsilatApi.saveDailyExcel({
+    ...report,
+    fileName: `gunluk-tahsilat-${report.date}.xlsx`,
+  });
+  if (result?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Excel kaydedilemedi",
+      message: "Günlük tahsilat Excel'i oluşturulurken hata oluştu.",
+      detail: result.error,
+    });
+  }
+}
+
 async function exportData() {
   const rows = [
-    ["Öğrenci", "Anne", "Anne Telefon", "Baba", "Baba Telefon", "Toplam", "Ödenen", "Kalan", "Taksit Sayısı"],
+    ["Öğrenci", "Anne", "Anne Telefon", "Baba", "Baba Telefon", "Eğitim Toplamı", "Kırtasiye", "Toplam", "Ödenen", "Kalan", "Taksit Sayısı"],
     ...state.students.map((student) => {
       const totals = studentTotals(student);
       return [
@@ -888,10 +1392,12 @@ async function exportData() {
         student.motherPhone,
         student.fatherName,
         student.fatherPhone,
+        student.totalFee,
+        student.stationeryFee || 0,
         totals.total,
         totals.paid,
         totals.remaining,
-        student.installments.length,
+        student.installments.filter((item) => item.type !== "stationery").length,
       ];
     }),
   ];
@@ -1115,6 +1621,8 @@ document.querySelector("#cancelPaymentBtn").addEventListener("click", () => els.
 document.querySelector("#closeBulkPaymentModal").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#exportBtn").addEventListener("click", exportData);
+document.querySelector("#dailyPdfBtn").addEventListener("click", exportDailyPdf);
+document.querySelector("#dailyExcelBtn").addEventListener("click", exportDailyExcel);
 document.querySelector("#excelTemplateBtn").addEventListener("click", downloadStudentExcelTemplate);
 document.querySelector("#excelImportBtn").addEventListener("click", importStudentExcel);
 document.querySelector("#backupBtn").addEventListener("click", backupData);
@@ -1133,6 +1641,17 @@ els.searchInput.addEventListener("input", (event) => {
 els.studentStatusFilter.addEventListener("change", (event) => {
   state.studentStatusFilter = event.target.value;
   renderStudents();
+});
+els.dailyDate.addEventListener("change", renderDailyCollections);
+els.paymentKindButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const student = state.students.find((item) => item.id === document.querySelector("#paymentStudentId").value);
+    if (!student) return;
+    const installment = findPaymentInstallment(student, button.dataset.paymentKind);
+    if (!installment) return;
+    renderPaymentKindButtons(student, button.dataset.paymentKind);
+    renderPaymentSummary(student, installment);
+  });
 });
 els.bulkStudentId.addEventListener("change", updateBulkPaymentSummary);
 document.querySelector("#bulkPaymentAmount").addEventListener("input", updateBulkPaymentSummary);
@@ -1212,8 +1731,14 @@ function updatePlanPreview() {
 }
 
 ["#totalFee", "#installmentCount", "#startMonth"].forEach((selector) => {
-  document.querySelector(selector).addEventListener("input", updatePlanPreview);
-  document.querySelector(selector).addEventListener("change", updatePlanPreview);
+  document.querySelector(selector).addEventListener("input", () => {
+    updatePlanPreview();
+    renderInstallmentEditor(null, { useExistingAmounts: false });
+  });
+  document.querySelector(selector).addEventListener("change", () => {
+    updatePlanPreview();
+    renderInstallmentEditor(null, { useExistingAmounts: false });
+  });
 });
 
 document.addEventListener("keydown", (event) => {
@@ -1236,4 +1761,5 @@ document.addEventListener("keydown", (event) => {
 
 normalizeData();
 seedMonths();
+els.dailyDate.value = localDateKey(new Date());
 render();

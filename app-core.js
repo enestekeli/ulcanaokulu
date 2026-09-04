@@ -21,6 +21,7 @@ const AppCore = (() => {
     "Baba Adı",
     "Baba Telefon",
     "Toplam Tutar",
+    "Kırtasiye Tutarı",
     "İlk Taksit Ayı",
     "Taksit Sayısı",
   ];
@@ -47,12 +48,31 @@ const AppCore = (() => {
         dueYear,
         month: monthNames[monthIndex],
         amount,
+        type: "tuition",
         paidAmount: 0,
         paidAt: null,
         method: null,
         note: "",
       };
     });
+  }
+
+  function buildStationeryInstallment(amount, startMonth, baseYear = new Date().getFullYear()) {
+    const value = Number(amount || 0);
+    if (!(value > 0)) return null;
+    const monthIndex = Number(startMonth);
+    return {
+      id: uid("ins"),
+      monthIndex,
+      dueYear: baseYear,
+      month: monthNames[monthIndex],
+      amount: value,
+      type: "stationery",
+      paidAmount: 0,
+      paidAt: null,
+      method: null,
+      note: "",
+    };
   }
 
   function installmentRemaining(item) {
@@ -62,7 +82,9 @@ const AppCore = (() => {
   function studentTotals(student) {
     const installments = Array.isArray(student.installments) ? student.installments : [];
     const paid = installments.reduce((sum, item) => sum + Number(item.paidAmount || 0), 0);
-    const total = Number(student.totalFee || 0);
+    const total = installments.length
+      ? installments.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      : Number(student.totalFee || 0) + Number(student.stationeryFee || 0);
     return { total, paid, remaining: Math.max(total - paid, 0) };
   }
 
@@ -88,7 +110,40 @@ const AppCore = (() => {
   }
 
   function installmentLabel(item) {
+    if (item.type === "stationery") return `Kırtasiye - ${item.month} ${item.dueYear}`;
     return `${item.month} ${item.dueYear}`;
+  }
+
+  function parseLocalDate(value) {
+    if (!value) return null;
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+      return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+    }
+
+    const raw = String(value).trim();
+    let match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+
+    match = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (match) return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  }
+
+  function localDateKey(value) {
+    const date = parseLocalDate(value);
+    if (!date) return "";
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
+  function localDateLabel(value) {
+    const date = parseLocalDate(value);
+    return date ? date.toLocaleDateString("tr-TR") : "";
   }
 
   function normalizeText(value) {
@@ -155,9 +210,11 @@ const AppCore = (() => {
       const fatherName = String(pickField(row, ["Baba Adı", "Baba", "Baba Adi", "fatherName"])).trim();
       const fatherPhone = String(pickField(row, ["Baba Telefon", "Baba Tel", "Baba Numarası", "fatherPhone"])).trim();
       const rawTotalFee = pickField(row, ["Toplam Tutar", "Toplam", "Yıllık Ücret", "Yillik Ucret", "Ücret", "Ucret", "totalFee"]);
+      const rawStationeryFee = pickField(row, ["Kırtasiye Tutarı", "Kirtasiye Tutari", "Kırtasiye", "Kirtasiye", "stationeryFee"]);
       const rawStartMonth = pickField(row, ["İlk Taksit Ayı", "Ilk Taksit Ayi", "Başlangıç Ayı", "Baslangic Ayi", "startMonth"]);
       const rawInstallmentCount = pickField(row, ["Taksit Sayısı", "Taksit Sayisi", "Taksit", "installmentCount"]);
       const totalFee = parseMoney(rawTotalFee);
+      const stationeryFee = String(rawStationeryFee ?? "").trim() === "" ? 0 : parseMoney(rawStationeryFee);
       const startMonth = monthIndexFromInput(rawStartMonth);
       const installmentCount = Number(rawInstallmentCount);
 
@@ -168,6 +225,7 @@ const AppCore = (() => {
         !fatherName &&
         !fatherPhone &&
         String(rawTotalFee ?? "").trim() === "" &&
+        String(rawStationeryFee ?? "").trim() === "" &&
         String(rawStartMonth ?? "").trim() === "" &&
         String(rawInstallmentCount ?? "").trim() === ""
       ) {
@@ -177,6 +235,7 @@ const AppCore = (() => {
       const rowErrors = [];
       if (!name) rowErrors.push("öğrenci adı boş");
       if (!Number.isFinite(totalFee) || totalFee <= 0) rowErrors.push("toplam tutar geçersiz");
+      if (!Number.isFinite(stationeryFee) || stationeryFee < 0) rowErrors.push("kırtasiye tutarı geçersiz");
       if (startMonth === null) rowErrors.push("ilk taksit ayı geçersiz");
       if (!Number.isInteger(installmentCount) || installmentCount < 1 || installmentCount > 12) rowErrors.push("taksit sayısı 1-12 arasında olmalı");
 
@@ -193,19 +252,30 @@ const AppCore = (() => {
         fatherName,
         fatherPhone,
         totalFee,
+        stationeryFee,
         startMonth,
-        installments: buildInstallments(totalFee, startMonth, installmentCount, baseYear),
+        installments: [
+          ...buildInstallments(totalFee, startMonth, installmentCount, baseYear),
+          ...(stationeryFee > 0 ? [buildStationeryInstallment(stationeryFee, startMonth, baseYear)] : []),
+        ],
       });
     });
 
     return { students, errors };
   }
 
-  function buildPaymentDistribution(student, amount) {
+  function buildPaymentDistribution(student, amount, startInstallmentId = null) {
     let remainingPayment = Number(amount);
     const lines = [];
+    const openInstallments = unpaidInstallments(student);
+    const startIndex = startInstallmentId
+      ? Math.max(
+          openInstallments.findIndex((item) => item.id === startInstallmentId),
+          0
+        )
+      : 0;
 
-    for (const item of unpaidInstallments(student)) {
+    for (const item of openInstallments.slice(startIndex)) {
       if (remainingPayment <= 0) break;
       const amountForInstallment = Math.min(installmentRemaining(item), remainingPayment);
       if (amountForInstallment > 0) {
@@ -215,6 +285,46 @@ const AppCore = (() => {
     }
 
     return lines;
+  }
+
+  function rebalanceInstallmentsAfterPayment(student, startInstallmentId = null) {
+    const installments = [...(student.installments || [])].sort(
+      (a, b) => Number(a.dueYear) * 12 + Number(a.monthIndex) - (Number(b.dueYear) * 12 + Number(b.monthIndex))
+    );
+    if (!installments.length) return;
+
+    const startIndex = startInstallmentId
+      ? Math.max(
+          installments.findIndex((item) => item.id === startInstallmentId),
+          0
+        )
+      : 0;
+
+    installments.forEach((item) => {
+      const paidAmount = Number(item.paidAmount || 0);
+      if (paidAmount > Number(item.amount || 0)) item.amount = paidAmount;
+    });
+
+    const adjustable = installments
+      .slice(startIndex)
+      .filter((item) => item.type !== "stationery" && Number(item.paidAmount || 0) < Number(item.amount || 0));
+    if (!adjustable.length) return;
+
+    const adjustableSet = new Set(adjustable);
+    const fixedTotal = installments
+      .filter((item) => item.type !== "stationery" && !adjustableSet.has(item))
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const targetTotal = Math.max(Number(student.totalFee || 0) - fixedTotal, 0);
+    const paidMinimum = adjustable.reduce((sum, item) => sum + Number(item.paidAmount || 0), 0);
+    let remainingDraft = Math.max(targetTotal - paidMinimum, 0);
+    const base = Math.floor(remainingDraft / adjustable.length);
+    let remainder = remainingDraft - base * adjustable.length;
+
+    adjustable.forEach((item) => {
+      const paidAmount = Number(item.paidAmount || 0);
+      item.amount = paidAmount + base + (remainder > 0 ? 1 : 0);
+      remainder -= 1;
+    });
   }
 
   function fileSafeName(value) {
@@ -316,15 +426,20 @@ const AppCore = (() => {
     monthNames,
     studentImportHeaders,
     buildInstallments,
+    buildStationeryInstallment,
     installmentRemaining,
     studentTotals,
     unpaidInstallments,
     installmentStatus,
     studentStatus,
     installmentLabel,
+    parseLocalDate,
+    localDateKey,
+    localDateLabel,
     monthIndexFromInput,
     normalizeStudentImportRows,
     buildPaymentDistribution,
+    rebalanceInstallmentsAfterPayment,
     fileSafeName,
     receiptFileBase,
     nextReceiptNumber,

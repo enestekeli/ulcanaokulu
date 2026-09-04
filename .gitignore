@@ -1,6 +1,9 @@
 node_modules/
 dist/
 outputs/
+exe/
+exe-final/
+exe-output/
 
 *.log
 npm-debug.log*

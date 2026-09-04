@@ -994,6 +994,38 @@ tr.is-overdue td:first-child {
   padding: 6px 0 10px;
 }
 
+.daily-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  border-bottom: 1px solid var(--line);
+  background: var(--line);
+}
+
+.daily-summary > div {
+  padding: 14px 18px;
+  background: var(--panel);
+}
+
+.daily-summary span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.daily-summary strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-collections {
+  padding: 6px 0 10px;
+}
+
 /* Ay grupları katlanır: yüz öğrencide açık listeyi taramak mümkün değil,
    başlıklar özet verir, iş yapılacak ay tıklanarak açılır. */
 .month-group {
@@ -1128,8 +1160,8 @@ tr.is-overdue td:first-child {
   /* Her satır kendi grid'i olduğu için son sütunlar sabit genişlikte olmalı;
      "auto" bırakılırsa fr sütunları satırdan satıra kayar ve başlık hizalanmaz. */
   grid-template-columns:
-    minmax(150px, 1.5fr) minmax(88px, 0.7fr) minmax(88px, 0.7fr)
-    minmax(88px, 0.7fr) 86px 92px;
+    minmax(138px, 1.3fr) minmax(128px, 1fr) minmax(82px, 0.65fr)
+    minmax(82px, 0.65fr) minmax(82px, 0.65fr) 78px 92px;
   align-items: center;
   gap: 16px;
   padding: 11px 18px;
@@ -1161,6 +1193,12 @@ tr.is-overdue td:first-child {
   grid-template-columns:
     minmax(112px, 0.8fr) minmax(130px, 1.1fr) minmax(88px, 0.7fr)
     minmax(84px, 0.6fr) minmax(78px, 0.6fr) minmax(76px, 0.6fr) 108px;
+}
+
+.daily-row {
+  grid-template-columns:
+    minmax(140px, 1.2fr) minmax(100px, 0.8fr) minmax(90px, 0.7fr)
+    minmax(88px, 0.7fr) minmax(112px, 0.8fr) minmax(130px, 1fr);
 }
 
 /* Sütun etiketleri: liste başına bir kez, satırlarda tekrar etmez. */
@@ -1295,6 +1333,84 @@ fieldset:last-of-type .form-grid {
   font-variant-numeric: tabular-nums;
 }
 
+.installment-editor {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.installment-editor:empty {
+  display: none;
+}
+
+.installment-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-alt);
+}
+
+.installment-editor-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.installment-editor-head span {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.installment-editor-head span.warn {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.installment-editor-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--line);
+}
+
+.installment-edit-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(116px, 128px);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--panel);
+}
+
+.installment-edit-row > span strong {
+  display: block;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.installment-edit-row > span em {
+  display: block;
+  margin-top: 2px;
+  color: var(--good);
+  font-size: 11.5px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.installment-edit-row input {
+  height: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .modal-actions {
   display: flex;
   align-items: center;
@@ -1318,6 +1434,38 @@ fieldset:last-of-type .form-grid {
   margin-bottom: 12px;
 }
 
+.payment-kind {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  margin: 14px 0 10px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: #f4f2ee;
+}
+
+.payment-kind button {
+  height: 30px;
+  border: 0;
+  border-radius: 3px;
+  color: var(--ink-2);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.payment-kind button.active {
+  color: #fff;
+  background: var(--ink);
+}
+
+.payment-kind button:disabled {
+  cursor: default;
+  color: var(--ink-3);
+  opacity: 0.55;
+}
+
 .payment-summary {
   margin: 14px 0;
   padding: 12px 14px;
@@ -1336,6 +1484,58 @@ fieldset:last-of-type .form-grid {
   margin-top: 3px;
   color: var(--ink-2);
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-type-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.payment-type-line > span {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--gold);
+  background: #f6f0e4;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.payment-type-line p {
+  margin-top: 0;
+}
+
+.payment-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.payment-balance-grid > div {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+
+.payment-balance-grid span,
+.payment-balance-grid strong {
+  display: block;
+}
+
+.payment-balance-grid span {
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.payment-balance-grid strong {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1394,6 +1594,10 @@ fieldset:last-of-type .form-grid {
 
   .summary-progress {
     max-width: none;
+  }
+
+  .daily-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

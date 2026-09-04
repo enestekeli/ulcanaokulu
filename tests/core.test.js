@@ -2,12 +2,16 @@ const assert = require("node:assert/strict");
 const {
   buildInstallments,
   buildPaymentDistribution,
+  buildStationeryInstallment,
   createMockData,
   installmentRemaining,
   installmentStatus,
+  localDateKey,
+  localDateLabel,
   monthIndexFromInput,
   nextReceiptNumber,
   normalizeStudentImportRows,
+  rebalanceInstallmentsAfterPayment,
   receiptFileBase,
   studentStatus,
   studentTotals,
@@ -61,6 +65,50 @@ test("toplu odeme en eski acik taksitten baslayarak dagilir", () => {
   assert.equal(distribution[1].amount, 30000);
 });
 
+test("tek odeme fazla tutari tek ayda tutup kalani sonraki aylara boler", () => {
+  const student = { totalFee: 70000, installments: buildInstallments(70000, 8, 7, 2026) };
+  student.installments[0].paidAmount = 20000;
+  student.installments[0].amount = 20000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
+
+  assert.equal(student.installments[0].amount, 20000);
+  assert.equal(student.installments[0].paidAmount, 20000);
+  assert.equal(student.installments.slice(1).reduce((sum, item) => sum + item.amount, 0), 50000);
+  assert.deepEqual(
+    student.installments.slice(1).map((item) => item.amount),
+    [8334, 8334, 8333, 8333, 8333, 8333]
+  );
+});
+
+test("tek odeme kismi tutari tek ayda tutup kalan bakiyeyi acik aylara boler", () => {
+  const student = { totalFee: 70000, installments: buildInstallments(70000, 8, 7, 2026) };
+  student.installments[0].paidAmount = 1000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
+
+  assert.equal(student.installments[0].paidAmount, 1000);
+  assert.equal(student.installments.reduce((sum, item) => sum + item.amount, 0), 70000);
+  assert.equal(studentTotals(student).remaining, 69000);
+});
+
+test("kirtasiye taksiti toplam alacaga dahil edilir", () => {
+  const stationery = buildStationeryInstallment(5000, 8, 2026);
+  const student = { totalFee: 70000, stationeryFee: 5000, installments: [...buildInstallments(70000, 8, 7, 2026), stationery] };
+  assert.equal(studentTotals(student).total, 75000);
+  assert.equal(unpaidInstallments(student).length, 8);
+});
+
+test("egitim taksiti yeniden bolunurken kirtasiye tutari sabit kalir", () => {
+  const stationery = buildStationeryInstallment(5000, 8, 2026);
+  const student = { totalFee: 70000, stationeryFee: 5000, installments: [...buildInstallments(70000, 8, 7, 2026), stationery] };
+  student.installments[0].paidAmount = 12000;
+  student.installments[0].amount = 12000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
+
+  assert.equal(stationery.amount, 5000);
+  assert.equal(student.installments.filter((item) => item.type !== "stationery").reduce((sum, item) => sum + item.amount, 0), 70000);
+  assert.equal(studentTotals(student).total, 75000);
+});
+
 test("mock veri tamamlanan borclu ve makbuzlu kayit uretir", () => {
   const mock = createMockData(2026);
   assert.equal(mock.students.length, 3);
@@ -80,6 +128,12 @@ test("makbuz dosya adi isim ve donemden uretilir", () => {
     period: "Eylül 2026 - Ekim 2026",
   });
   assert.equal(base, "deniz-arslan-eylul-2026-ekim-2026");
+});
+
+test("yerel tarih anahtari iso ve turkce tarihi eslestirir", () => {
+  assert.equal(localDateKey("2026-09-04"), "2026-09-04");
+  assert.equal(localDateKey("04.09.2026"), "2026-09-04");
+  assert.equal(localDateLabel("2026-09-04"), "04.09.2026");
 });
 
 test("kalan tutar negatif olmaz", () => {
@@ -104,6 +158,7 @@ test("excel ogrenci satirlari dogrulanip taksit plani uretir", () => {
         "Baba Adı": "Emre Kaya",
         "Baba Telefon": "0533 000 11 22",
         "Toplam Tutar": "180.000 TL",
+        "Kırtasiye Tutarı": "5.000 TL",
         "İlk Taksit Ayı": "Eylül",
         "Taksit Sayısı": 9,
       },
@@ -114,7 +169,9 @@ test("excel ogrenci satirlari dogrulanip taksit plani uretir", () => {
   assert.deepEqual(result.errors, []);
   assert.equal(result.students.length, 1);
   assert.equal(result.students[0].totalFee, 180000);
-  assert.equal(result.students[0].installments.length, 9);
+  assert.equal(result.students[0].stationeryFee, 5000);
+  assert.equal(result.students[0].installments.length, 10);
+  assert.equal(result.students[0].installments.filter((item) => item.type === "stationery").length, 1);
   assert.equal(result.students[0].installments[0].month, "Eylül");
 });
 

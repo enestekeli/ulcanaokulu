@@ -26,6 +26,10 @@
             <span>Ödeme Takibi</span>
             <em class="nav-count alert" id="navOverdue"></em>
           </button>
+          <button class="nav-item" type="button" data-view="daily">
+            <span>Günlük Tahsilat</span>
+            <em class="nav-count" id="navDaily"></em>
+          </button>
           <button class="nav-item" type="button" data-view="receipts">
             <span>Makbuzlar</span>
             <em class="nav-count" id="navReceipts"></em>
@@ -138,7 +142,8 @@
                   <th>Baba</th>
                   <th class="col-progress">İlerleme</th>
                   <th class="num">Ödenen</th>
-                  <th class="num">Kalan</th>
+                  <th class="num">Eğitim kalan</th>
+                  <th class="num">Kırtasiye kalan</th>
                   <th>Durum</th>
                   <th aria-label="İşlemler"></th>
                 </tr>
@@ -166,6 +171,46 @@
             </div>
           </div>
           <div class="installments" id="installmentList"></div>
+        </section>
+
+        <section class="panel hidden" id="dailyView">
+          <div class="panel-header">
+            <div>
+              <h2>Günlük Tahsilat</h2>
+              <p>Seçilen günde alınan ödemeler ve toplam tahsilat.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="field-inline">
+                <span>Tarih</span>
+                <input id="dailyDate" type="date" />
+              </label>
+              <button class="small-button" type="button" id="dailyPdfBtn">PDF</button>
+              <button class="small-button" type="button" id="dailyExcelBtn">Excel</button>
+            </div>
+          </div>
+          <div class="daily-summary" aria-label="Günlük tahsilat özeti">
+            <div>
+              <span>Toplam tahsilat</span>
+              <strong id="dailyTotal">0 ₺</strong>
+            </div>
+            <div>
+              <span>Ödeme adedi</span>
+              <strong id="dailyCount">0</strong>
+            </div>
+            <div>
+              <span>Nakit</span>
+              <strong id="dailyCash">0 ₺</strong>
+            </div>
+            <div>
+              <span>Havale/EFT</span>
+              <strong id="dailyTransfer">0 ₺</strong>
+            </div>
+            <div>
+              <span>Kredi kartı</span>
+              <strong id="dailyCard">0 ₺</strong>
+            </div>
+          </div>
+          <div class="daily-collections" id="dailyCollectionList"></div>
         </section>
 
         <section class="panel hidden" id="receiptsView">
@@ -203,6 +248,13 @@
               Toplam tutar
               <div class="input-affix">
                 <input id="totalFee" required type="number" min="0" step="100" placeholder="120000" />
+                <span>₺</span>
+              </div>
+            </label>
+            <label>
+              Kırtasiye tutarı
+              <div class="input-affix">
+                <input id="stationeryFee" type="number" min="0" step="100" placeholder="0" />
                 <span>₺</span>
               </div>
             </label>
@@ -244,6 +296,7 @@
             </label>
           </div>
           <p class="plan-preview" id="planPreview"></p>
+          <div class="installment-editor" id="installmentEditor"></div>
         </fieldset>
 
         <div class="modal-actions">
@@ -323,6 +376,10 @@
 
         <input type="hidden" id="paymentStudentId" />
         <input type="hidden" id="paymentInstallmentId" />
+        <div class="payment-kind" aria-label="Ödeme türü">
+          <button class="active" type="button" data-payment-kind="tuition">Eğitim</button>
+          <button type="button" data-payment-kind="stationery">Kırtasiye</button>
+        </div>
         <div class="payment-summary" id="paymentSummary"></div>
 
         <label>
