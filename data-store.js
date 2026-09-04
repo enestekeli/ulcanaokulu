@@ -280,7 +280,7 @@ const DataStore = (() => {
       throw new Error(error.message || fallback);
     }
 
-    async function checkGate() {
+    async function checkGate(userId) {
       const { data: control, error: controlError } = await client
         .from("app_control")
         .select("db_enabled")
@@ -289,10 +289,10 @@ const DataStore = (() => {
       if (controlError) return { reason: isNetworkError(controlError) ? "offline" : "disabled" };
       if (!control?.db_enabled) return { reason: "disabled" };
 
-      const { data: profile, error: profileError } = await client
-        .from("profiles")
-        .select("role, active")
-        .maybeSingle();
+      // userId filtresi olmadan admin birden fazla profil satiri gorur;
+      // maybeSingle() hata firlatir ve yanlis Kod 3 gosterilir.
+      const query = client.from("profiles").select("role, active");
+      const { data: profile, error: profileError } = await (userId ? query.eq("id", userId) : query).maybeSingle();
       if (profileError) return { reason: isNetworkError(profileError) ? "offline" : "inactive" };
       if (!profile?.active) return { reason: "inactive" };
 
@@ -351,13 +351,13 @@ const DataStore = (() => {
         const { data, error } = await client.auth.getSession();
         if (error) return { reason: "offline" };
         if (!data?.session) return { needsLogin: true };
-        return checkGate();
+        return checkGate(data.session.user.id);
       },
 
       async signIn({ email, password }) {
-        const { error } = await client.auth.signInWithPassword({ email, password });
+        const { data, error } = await client.auth.signInWithPassword({ email, password });
         if (error) throw new Error("E-posta veya şifre hatalı.");
-        const gate = await checkGate();
+        const gate = await checkGate(data.user.id);
         if (gate.reason) throw new Error(resolveGate(gate).detail);
         return gate;
       },

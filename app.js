@@ -86,6 +86,7 @@ const els = {
   bulkStudentId: document.querySelector("#bulkStudentId"),
   bulkPaymentSummary: document.querySelector("#bulkPaymentSummary"),
   installmentEditor: document.querySelector("#installmentEditor"),
+  appShell: document.querySelector("#appShell"),
   gate: document.querySelector("#gate"),
   loginForm: document.querySelector("#loginForm"),
   loginEmail: document.querySelector("#loginEmail"),
@@ -1769,6 +1770,7 @@ async function openGate() {
 
   state.role = session.role || "personel";
   els.gate.hidden = true;
+  els.appShell.hidden = false;
   await startApp();
 }
 
