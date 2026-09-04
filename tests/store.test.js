@@ -256,6 +256,29 @@ asyncTest("her yazmadan sonra otomatik yedek tetiklenir", async () => {
   assert.equal(calls, 2, "silme sonrasi da tetiklenmeli");
 });
 
+asyncTest("engel sebepleri kullaniciya AYNI mesajla, farkli kodla gosteriliyor", async () => {
+  const gates = ["offline", "disabled", "inactive"].map((reason) => DataStore.resolveGate({ reason }));
+
+  assert.deepEqual(
+    gates.map((g) => g.code),
+    [1, 2, 3],
+    "her sebebin kendi kodu olmali"
+  );
+  assert.equal(new Set(gates.map((g) => g.title)).size, 1, "baslik hepsinde ayni olmali");
+  gates.forEach((g) => {
+    assert.equal(g.title, "Bağlantı yok");
+    assert.ok(!/kapat|yönetici tarafından|pasif|yetki/i.test(g.title), "baslik sebebi ele vermemeli");
+    assert.match(g.detail, new RegExp(`Kod ${g.code}`), "detayda kod bulunmali");
+  });
+});
+
+asyncTest("engel yoksa kapi acik", async () => {
+  assert.equal(DataStore.resolveGate({ ok: true }), null);
+  assert.equal(DataStore.resolveGate({ needsLogin: true }), null, "giris gerekmesi bir engel degil");
+  assert.equal(DataStore.resolveGate(null), null);
+  assert.equal(DataStore.resolveGate({ reason: "bilinmeyen" }), null);
+});
+
 (async () => {
   for (const [name, fn] of queue) {
     try {

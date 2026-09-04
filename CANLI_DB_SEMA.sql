@@ -100,7 +100,9 @@ create table if not exists public.receipt_counters (
 create table if not exists public.app_control (
   id         smallint primary key default 1 check (id = 1),
   db_enabled boolean not null default true,
-  message    text not null default 'Sistem yönetici tarafından geçici olarak kapatıldı.',
+  -- Yonetici notu. Uygulama bunu kullaniciya GOSTERMEZ: engel sebebi ne olursa
+  -- olsun ekranda ayni 'Baglanti yok' mesaji cikar, sebebi yalnizca kod ele verir.
+  message    text not null default '',
   updated_at timestamptz not null default now(),
   updated_by uuid references auth.users (id)
 );

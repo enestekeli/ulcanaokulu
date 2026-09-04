@@ -80,6 +80,16 @@ const els = {
   bulkStudentId: document.querySelector("#bulkStudentId"),
   bulkPaymentSummary: document.querySelector("#bulkPaymentSummary"),
   installmentEditor: document.querySelector("#installmentEditor"),
+  gate: document.querySelector("#gate"),
+  loginForm: document.querySelector("#loginForm"),
+  loginEmail: document.querySelector("#loginEmail"),
+  loginPassword: document.querySelector("#loginPassword"),
+  loginError: document.querySelector("#loginError"),
+  loginSubmit: document.querySelector("#loginSubmit"),
+  gateBlocked: document.querySelector("#gateBlocked"),
+  gateTitle: document.querySelector("#gateTitle"),
+  gateDetail: document.querySelector("#gateDetail"),
+  gateRetry: document.querySelector("#gateRetry"),
 };
 
 let autoBackupTimer = null;
@@ -1682,12 +1692,8 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// Acilis: veri depodan gelir. Supabase surumunde burasi ag uzerinden okuyacak,
-// bu yuzden asenkron.
-async function init() {
-  seedMonths();
-  els.dailyDate.value = localDateKey(new Date());
-
+// Veri depodan gelir. Supabase surumunde burasi ag uzerinden okuyacak.
+async function startApp() {
   try {
     apply(await store.load());
     await normalizeData();
@@ -1699,8 +1705,86 @@ async function init() {
       detail: error.message,
     });
   }
-
   render();
+}
+
+// Kapi kapandiginda ekrandaki veri de silinir. Aksi halde oturum sonradan
+// engellenirse kayitlar bellekte kalmaya devam ederdi.
+function clearScreen() {
+  state.students = [];
+  state.receipts = [];
+  state.openMonths = null;
+  render();
+}
+
+function showGate(section) {
+  els.gate.hidden = false;
+  els.loginForm.hidden = section !== "login";
+  els.gateBlocked.hidden = section !== "blocked";
+}
+
+// Kapi acilmadan store.load() cagrilmaz: engelli durumda ekranda hicbir veri olmaz.
+async function openGate() {
+  let session;
+  try {
+    session = await store.getSession();
+  } catch {
+    session = { reason: "offline" };
+  }
+
+  const blocked = DataStore.resolveGate(session);
+  if (blocked) {
+    clearScreen();
+    els.gateTitle.textContent = blocked.title;
+    els.gateDetail.textContent = blocked.detail;
+    showGate("blocked");
+    return;
+  }
+
+  if (session.needsLogin) {
+    clearScreen();
+    els.loginError.hidden = true;
+    showGate("login");
+    els.loginEmail.focus();
+    return;
+  }
+
+  els.gate.hidden = true;
+  await startApp();
+}
+
+els.loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  els.loginError.hidden = true;
+  els.loginSubmit.disabled = true;
+  els.loginSubmit.textContent = "Giriş yapılıyor...";
+  try {
+    await store.signIn({ email: els.loginEmail.value.trim(), password: els.loginPassword.value });
+    els.loginPassword.value = "";
+    await openGate();
+  } catch (error) {
+    // Hangi alanin yanlis oldugu soylenmez.
+    els.loginError.textContent = error.message || "E-posta veya şifre hatalı.";
+    els.loginError.hidden = false;
+    els.loginPassword.select();
+  } finally {
+    els.loginSubmit.disabled = false;
+    els.loginSubmit.textContent = "Giriş yap";
+  }
+});
+
+els.gateRetry.addEventListener("click", async () => {
+  els.gateRetry.disabled = true;
+  els.gateRetry.textContent = "Deneniyor...";
+  await openGate();
+  els.gateRetry.disabled = false;
+  els.gateRetry.textContent = "Tekrar dene";
+});
+
+async function init() {
+  seedMonths();
+  els.dailyDate.value = localDateKey(new Date());
+  await openGate();
 }
 
 init();

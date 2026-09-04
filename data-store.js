@@ -13,6 +13,26 @@ const DataStore = (() => {
   const BACKUP_FORMAT = "ulc-tahsilat-backup";
   const BACKUP_VERSION = 1;
 
+  // Girisi engelleyen her durum kullaniciya AYNI mesajla gosterilir; ayirt edici
+  // tek sey kod. Sistemi kapatan kisi, kilitledigi kullaniciya sebebi soylemek
+  // zorunda degil. Kod, ofis telefonda okudugunda yoneticiye sebebi soyler.
+  //
+  //   1  aga/sunucuya ulasilamiyor
+  //   2  sistem kapali (app_control.db_enabled = false)
+  //   3  kullanici pasif (profiles.active = false)
+  const GATE_CODES = { offline: 1, disabled: 2, inactive: 3 };
+
+  function resolveGate(session) {
+    const reason = session && session.reason;
+    if (!reason || !(reason in GATE_CODES)) return null;
+    return {
+      code: GATE_CODES[reason],
+      reason,
+      title: "Bağlantı yok",
+      detail: `Kod ${GATE_CODES[reason]} · Birazdan tekrar deneyin. Sorun sürerse yöneticinize bildirin.`,
+    };
+  }
+
   function readJson(key, fallback) {
     try {
       return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -65,6 +85,16 @@ const DataStore = (() => {
     return {
       kind: "local",
       snapshot,
+
+      // Yerel depoda kimlik dogrulama yok; kapi hep acik. SupabaseStore burada
+      // gercek oturum/rol/kill switch durumunu dondurecek.
+      async getSession() {
+        return { ok: true, role: "admin" };
+      },
+
+      async signIn() {
+        throw new Error("Yerel depoda giriş yok");
+      },
 
       async load() {
         return state();
@@ -194,7 +224,7 @@ const DataStore = (() => {
     };
   }
 
-  return { createLocalStore, STORAGE_KEY, RECEIPT_KEY, BACKUP_FORMAT, BACKUP_VERSION };
+  return { createLocalStore, resolveGate, GATE_CODES, STORAGE_KEY, RECEIPT_KEY, BACKUP_FORMAT, BACKUP_VERSION };
 })();
 
 if (typeof window !== "undefined") {

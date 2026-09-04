@@ -1678,3 +1678,110 @@ fieldset:last-of-type .form-grid {
     align-items: stretch;
   }
 }
+
+/* ---------------------------------------------- giris kapisi */
+
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--dark);
+}
+
+.gate-card {
+  width: min(360px, 100%);
+  padding: 26px 26px 24px;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 22px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gate-brand .brand-mark {
+  color: var(--gold);
+  background: #f6f0e4;
+  box-shadow: inset 0 0 0 1px rgba(138, 109, 51, 0.22);
+}
+
+.gate-brand strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gate-brand span {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.gate-form {
+  display: grid;
+  gap: 14px;
+}
+
+.gate-form .primary-button {
+  width: 100%;
+  height: 38px;
+  margin-top: 2px;
+}
+
+.gate-error {
+  margin: -4px 0 0;
+  padding: 9px 11px;
+  border: 1px solid var(--bad-line);
+  border-radius: var(--r-sm);
+  color: var(--bad);
+  background: var(--bad-bg);
+  font-size: 12.5px;
+}
+
+/* Engel ekrani: sebep ne olursa olsun ayni metin, ayirt edici tek sey kod. */
+.gate-blocked {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 6px 0 2px;
+  text-align: center;
+}
+
+.gate-icon svg {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.gate-icon circle:last-of-type {
+  fill: var(--ink-3);
+  stroke: none;
+}
+
+.gate-blocked strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gate-blocked p {
+  max-width: 260px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.gate-blocked .ghost-button {
+  margin-top: 8px;
+}

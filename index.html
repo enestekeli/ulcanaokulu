@@ -7,6 +7,42 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <!-- Giris kapisi. Uygulama kabugu bunun arkasinda; kapi acilana kadar
+         hicbir veri ekranda gorunmuyor. -->
+    <div class="gate" id="gate" hidden>
+      <div class="gate-card">
+        <div class="gate-brand">
+          <div class="brand-mark">UL</div>
+          <div>
+            <strong>Tahsilat Yönetimi</strong>
+            <span>Anaokulu</span>
+          </div>
+        </div>
+
+        <form class="gate-form" id="loginForm" autocomplete="on">
+          <label>
+            E-posta
+            <input id="loginEmail" type="email" required autocomplete="username" placeholder="ad@ornek.com" />
+          </label>
+          <label>
+            Şifre
+            <input id="loginPassword" type="password" required autocomplete="current-password" />
+          </label>
+          <p class="gate-error" id="loginError" hidden></p>
+          <button class="primary-button" type="submit" id="loginSubmit">Giriş yap</button>
+        </form>
+
+        <div class="gate-blocked" id="gateBlocked" hidden>
+          <div class="gate-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><circle cx="12" cy="16.5" r="1.1" /></svg>
+          </div>
+          <strong id="gateTitle">Bağlantı yok</strong>
+          <p id="gateDetail"></p>
+          <button class="ghost-button" type="button" id="gateRetry">Tekrar dene</button>
+        </div>
+      </div>
+    </div>
+
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
