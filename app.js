@@ -1,8 +1,4 @@
-const storageKey = "ulc_tahsilat_v1";
-const receiptKey = "ulc_tahsilat_receipts_v1";
 const currentYear = new Date().getFullYear();
-const backupFormat = "ulc-tahsilat-backup";
-const backupVersion = 1;
 const {
   uid,
   monthNames,
@@ -17,17 +13,18 @@ const {
   localDateKey,
   localDateLabel,
   buildPaymentDistribution,
-  rebalanceInstallmentsAfterPayment,
-  fileSafeName,
   receiptFileBase,
-  nextReceiptNumber: getNextReceiptNumber,
   normalizeStudentImportRows,
   createMockData,
 } = window.AppCore;
 
+// Veri erisimi data-store.js uzerinden. state.students/receipts yalnizca
+// ekranin kopyasi; kaynak depo, her yazmadan sonra apply() ile tazeleniyor.
+const store = DataStore.createLocalStore({ core: window.AppCore, onPersist: scheduleAutoBackup });
+
 const state = {
-  students: load(storageKey, []),
-  receipts: load(receiptKey, []),
+  students: [],
+  receipts: [],
   activeView: "students",
   search: "",
   studentStatusFilter: "all",
@@ -85,26 +82,15 @@ const els = {
   installmentEditor: document.querySelector("#installmentEditor"),
 };
 
-function load(key, fallback) {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 let autoBackupTimer = null;
 
-function persist() {
-  localStorage.setItem(storageKey, JSON.stringify(state.students));
-  localStorage.setItem(receiptKey, JSON.stringify(state.receipts));
-
-  // localStorage tek başına kalıcı değil; her değişiklikten sonra disk üzerine
-  // sessiz bir anlık yedek yazılır (yazma fırtınasını önlemek için gecikmeli).
+// Depo her yazmadan sonra cagirir: localStorage tek basina kalici degil, disk
+// uzerine sessiz anlik yedek yazilir (yazma firtinasini onlemek icin gecikmeli).
+function scheduleAutoBackup(getSnapshot) {
   clearTimeout(autoBackupTimer);
   autoBackupTimer = setTimeout(() => {
     window.tahsilatApi
-      .autoBackup({ content: snapshot() })
+      .autoBackup({ content: getSnapshot() })
       .then((result) => {
         if (result?.ok) {
           els.backupStatus.textContent = `Otomatik yedek güncellendi: ${new Date().toLocaleTimeString("tr-TR", {
@@ -119,18 +105,12 @@ function persist() {
   }, 1200);
 }
 
-function snapshot() {
-  return JSON.stringify(
-    {
-      format: backupFormat,
-      version: backupVersion,
-      createdAt: new Date().toISOString(),
-      students: state.students,
-      receipts: state.receipts,
-    },
-    null,
-    2
-  );
+// Depo yazma sonucunu ekrandaki kopyaya uygular. Tek giris noktasi olmasi,
+// ekranin depoyla ayrisamamasini garanti ediyor.
+function apply(result) {
+  state.students = result.students;
+  state.receipts = result.receipts;
+  return result;
 }
 
 const numberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -140,7 +120,7 @@ function currency(value) {
   return `${numberFormat.format(Number(value || 0))} ₺`;
 }
 
-function normalizeData() {
+async function normalizeData() {
   let changed = false;
   if (!Array.isArray(state.students)) state.students = [];
   if (!Array.isArray(state.receipts)) state.receipts = [];
@@ -184,13 +164,7 @@ function normalizeData() {
       }
     }
   });
-  if (changed) persist();
-}
-
-// Sayaç her yıl 0001'den başlar; makbuz numarası listedeki kayıt sayısına
-// değil, o yılın en büyük sırasına göre üretilir.
-function nextReceiptNumber() {
-  return getNextReceiptNumber(state.receipts);
+  if (changed) apply(await store.saveStudents(state.students));
 }
 
 function statusLabel(status) {
@@ -904,11 +878,7 @@ async function saveStudent(event) {
     installments: [...editedInstallments, ...buildStudentStationeryInstallments(current, stationeryFee, startMonth)],
   };
 
-  const index = state.students.findIndex((item) => item.id === id);
-  if (index >= 0) state.students[index] = student;
-  else state.students.unshift(student);
-
-  persist();
+  apply(await store.saveStudent(student));
   els.studentModal.close();
   render();
 }
@@ -930,8 +900,7 @@ async function deleteStudent() {
   });
   if (!approved) return;
 
-  state.students = state.students.filter((item) => item.id !== id);
-  persist();
+  apply(await store.removeStudent(id));
   els.studentModal.close();
   render();
 }
@@ -1028,37 +997,16 @@ async function savePayment(event) {
     return;
   }
 
-  const amount = entered;
-  const method = document.querySelector("#paymentMethod").value;
-  const note = document.querySelector("#paymentNote").value.trim();
-  const paidAt = new Date().toLocaleDateString("tr-TR");
-  installment.paidAmount = Number(installment.paidAmount || 0) + amount;
-  installment.paidAt = paidAt;
-  installment.method = method;
-  installment.note = note;
-  if (Number(installment.paidAmount || 0) > Number(installment.amount || 0)) {
-    installment.amount = Number(installment.paidAmount || 0);
-  }
-  if (installment.type !== "stationery") {
-    rebalanceInstallmentsAfterPayment(student, installment.id);
-  }
+  const { receipt } = apply(
+    await store.recordPayment({
+      studentId: student.id,
+      installmentId: installment.id,
+      amount: entered,
+      method: document.querySelector("#paymentMethod").value,
+      note: document.querySelector("#paymentNote").value.trim(),
+    })
+  );
 
-  const receipt = {
-    id: uid("rec"),
-    number: nextReceiptNumber(),
-    studentName: student.name,
-    month: installment.month,
-    dueYear: installment.dueYear,
-    period: installmentLabel(installment),
-    amount,
-    method,
-    note,
-    date: paidAt,
-    lineItems: [{ month: installment.month, dueYear: installment.dueYear, type: installment.type, amount }],
-  };
-  state.receipts.unshift(receipt);
-
-  persist();
   els.paymentModal.close();
   render();
   saveReceiptPdf(receipt.id);
@@ -1120,41 +1068,15 @@ async function saveBulkPayment(event) {
     return;
   }
 
-  const distribution = buildPaymentDistribution(student, entered);
-  if (!distribution.length) return;
+  const { receipt } = apply(
+    await store.recordPayment({
+      studentId: student.id,
+      amount: entered,
+      method: document.querySelector("#bulkPaymentMethod").value,
+      note: document.querySelector("#bulkPaymentNote").value.trim(),
+    })
+  );
 
-  const method = document.querySelector("#bulkPaymentMethod").value;
-  const note = document.querySelector("#bulkPaymentNote").value.trim();
-  distribution.forEach(({ item, amount }) => {
-    item.paidAmount = Number(item.paidAmount || 0) + amount;
-    item.paidAt = new Date().toLocaleDateString("tr-TR");
-    item.method = method;
-    item.note = note;
-  });
-
-  const first = distribution[0].item;
-  const last = distribution[distribution.length - 1].item;
-  const receipt = {
-    id: uid("rec"),
-    number: nextReceiptNumber(),
-    studentName: student.name,
-    month: first.month,
-    dueYear: first.dueYear,
-    period: distribution.length === 1 ? installmentLabel(first) : `${installmentLabel(first)} - ${installmentLabel(last)}`,
-    amount: entered,
-    method,
-    note,
-    date: new Date().toLocaleDateString("tr-TR"),
-    lineItems: distribution.map(({ item, amount }) => ({
-      month: item.month,
-      dueYear: item.dueYear,
-      type: item.type,
-      amount,
-    })),
-  };
-  state.receipts.unshift(receipt);
-
-  persist();
   els.bulkPaymentModal.close();
   render();
   saveReceiptPdf(receipt.id);
@@ -1474,11 +1396,10 @@ async function importStudentExcel() {
   });
   if (!approved) return;
 
-  state.students = [...students, ...state.students];
+  apply(await store.addStudents(students));
   state.studentStatusFilter = "all";
   els.studentStatusFilter.value = "all";
-  normalizeData();
-  persist();
+  await normalizeData();
   render();
 
   await window.tahsilatApi.notify({
@@ -1490,7 +1411,7 @@ async function importStudentExcel() {
 
 async function backupData() {
   const result = await window.tahsilatApi.saveFile({
-    content: snapshot(),
+    content: store.snapshot(),
     fileName: `tahsilat-yedek-${new Date().toISOString().slice(0, 10)}.json`,
     title: "Yedeği kaydet",
     filters: [{ name: "Tahsilat yedeği", extensions: ["json"] }],
@@ -1557,10 +1478,8 @@ async function restoreData() {
   });
   if (!approved) return;
 
-  state.students = data.students;
-  state.receipts = data.receipts;
-  normalizeData();
-  persist();
+  apply(await store.replaceAll({ students: data.students, receipts: data.receipts }));
+  await normalizeData();
   render();
 
   await window.tahsilatApi.notify({
@@ -1581,13 +1500,11 @@ async function loadMockData() {
   if (!approved) return;
 
   const mock = createMockData(currentYear);
-  state.students = mock.students;
-  state.receipts = mock.receipts;
+  apply(await store.replaceAll({ students: mock.students, receipts: mock.receipts }));
   state.studentStatusFilter = "all";
   els.studentStatusFilter.value = "all";
   state.openMonths = null;
-  normalizeData();
-  persist();
+  await normalizeData();
   render();
 
   await window.tahsilatApi.notify({
@@ -1759,7 +1676,25 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-normalizeData();
-seedMonths();
-els.dailyDate.value = localDateKey(new Date());
-render();
+// Acilis: veri depodan gelir. Supabase surumunde burasi ag uzerinden okuyacak,
+// bu yuzden asenkron.
+async function init() {
+  seedMonths();
+  els.dailyDate.value = localDateKey(new Date());
+
+  try {
+    apply(await store.load());
+    await normalizeData();
+  } catch (error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Kayıtlar açılamadı",
+      message: "Veriler yüklenirken bir hata oluştu.",
+      detail: error.message,
+    });
+  }
+
+  render();
+}
+
+init();
