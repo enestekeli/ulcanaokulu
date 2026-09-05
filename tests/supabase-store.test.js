@@ -17,6 +17,20 @@ function fixture(handler) {
   return { store, calls };
 }
 const rows = {students:[],installments:[],payments:[],paymentLines:[]};
+const student = {
+  id: 'student',
+  name: 'QA',
+  total_fee: 1000,
+  start_month: 8,
+};
+const installment = {
+  id: 'installment',
+  student_id: 'student',
+  amount: 1000,
+  month_index: 8,
+  due_year: 2026,
+  type: 'tuition',
+};
 
 test('unchanged refresh uses one small RPC and retains mapped objects',async () => {
   const {store,calls} = fixture(async (_name,p) => ({data:{ok:true,role:'admin',revision:'v1',...(p.p_revision ? {} : {rows})}}));
@@ -70,6 +84,28 @@ test('logout invalidates delayed responses and clears snapshot',async () => {
 test('kill gate clears cache and carries explicit gate state',async () => {
   const {store} = fixture(async()=>({data:{reason:'disabled'}}));
   await assert.rejects(()=>store.load(),error=>error.gate.reason==='disabled');
+});
+
+test('day closing RPC sends selected day and expected version',async () => {
+  const {store,calls} = fixture(async name => ({data:name==='sync_state'?{ok:true,rows,revision:'v3',businessDate:'2026-09-05'}:{closed:true}}));
+  const next = await store.setDayClosed('2026-09-05',true,7);
+  assert.deepEqual(calls[0],{name:'set_day_closed',payload:{p_day:'2026-09-05',p_closed:true,p_expected_version:7}});
+  assert.equal(calls[1].name,'sync_state');
+  assert.equal(calls[1].payload.p_revision,null);
+  assert.equal(next.businessDate,'2026-09-05');
+});
+
+test('closed day payment failure clears idempotency key for later retry',async () => {
+  let writes = 0;
+  const graph = {students:[student],installments:[installment],payments:[],paymentLines:[]};
+  const {store,calls} = fixture(async name => {
+    if (name === 'sync_state') return {data:{ok:true,role:'admin',rows:graph,revision:`v${writes}`,businessDate:'2026-09-05'}};
+    if (name === 'record_payment_once' && ++writes === 1) return {error:{code:'PDC01',message:'closed'}};
+    return {data:{payment_id:'payment'}};
+  });
+  await assert.rejects(()=>store.recordPayment({studentId:'student',installmentId:'installment',amount:100,method:'Nakit'}),/kapatılmış/);
+  await assert.rejects(()=>store.recordPayment({studentId:'student',installmentId:'installment',amount:100,method:'Nakit'}),/makbuz/i);
+  assert.notEqual(calls.find(c=>c.name==='record_payment_once').payload.p_request_id,calls.filter(c=>c.name==='record_payment_once')[1].payload.p_request_id);
 });
 
 test('live JSON restore cannot archive data',async () => {

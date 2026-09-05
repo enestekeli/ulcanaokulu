@@ -30,12 +30,14 @@ const store = DataStore.createSupabaseStore({
 const state = {
   students: [],
   receipts: [],
+  dayClosures: [],
   activeView: "students",
   search: "",
   studentStatusFilter: "all",
   // Açık ay grupları. null ise render varsayılanı hesaplar (filtre değişince sıfırlanır).
   openMonths: null,
   role: null,
+  businessDate: null,
 };
 
 const els = {
@@ -63,6 +65,10 @@ const els = {
   dailyCash: document.querySelector("#dailyCash"),
   dailyTransfer: document.querySelector("#dailyTransfer"),
   dailyCard: document.querySelector("#dailyCard"),
+  dayStatus: document.querySelector("#dayStatus"),
+  dayStatusDetail: document.querySelector("#dayStatusDetail"),
+  closeDayBtn: document.querySelector("#closeDayBtn"),
+  reopenDayBtn: document.querySelector("#reopenDayBtn"),
   dailyCollectionList: document.querySelector("#dailyCollectionList"),
   receiptList: document.querySelector("#receiptList"),
   searchInput: document.querySelector("#searchInput"),
@@ -135,6 +141,8 @@ function runAction(action, { write = false } = {}) {
       if (button) button.disabled = wasDisabled;
       if (write) {
         writeBusy = false;
+        renderDayStatus();
+        renderPaymentAvailability();
         refreshFromStore();
       }
     }
@@ -145,6 +153,8 @@ function applyPermissions() {
   document.querySelectorAll("#openStudentModal, #excelImportBtn, [data-action='edit'], [data-action='new-student']").forEach(button => {
     button.hidden = state.role !== "admin";
   });
+  renderDayStatus();
+  renderPaymentAvailability();
 }
 
 // Depo yazma sonucunu ekrandaki kopyaya uygular. Tek giris noktasi olmasi,
@@ -153,7 +163,15 @@ function apply(result) {
   if (els.appShell.hidden) return result;
   state.students = result.students;
   state.receipts = result.receipts;
+  state.dayClosures = result.dayClosures || [];
   if (result.role) state.role = result.role;
+  if (result.businessDate) {
+    const previous = state.businessDate;
+    state.businessDate = result.businessDate;
+    if (els.dailyDate && (!els.dailyDate.value || els.dailyDate.value === previous)) {
+      els.dailyDate.value = result.businessDate;
+    }
+  }
   return result;
 }
 
@@ -387,6 +405,7 @@ function renderStudents() {
       `;
     })
     .join("");
+  renderPaymentAvailability();
 }
 
 function openMonthsModal(studentId) {
@@ -418,6 +437,7 @@ function openMonthsModal(studentId) {
     : `<div class="empty"><strong>Kalan taksit yok</strong><p>Bu öğrencinin tüm taksitleri tahsil edilmiş.</p></div>`;
 
   if (!els.monthsModal.open) els.monthsModal.showModal();
+  renderPaymentAvailability();
 }
 
 function renderPaymentFilter() {
@@ -563,10 +583,107 @@ function renderInstallments() {
       else state.openMonths.delete(key);
     });
   });
+  renderPaymentAvailability();
 }
 
 function selectedDailyDate() {
   return els.dailyDate.value || localDateKey(new Date());
+}
+
+function paymentDay() {
+  return state.businessDate || localDateKey(new Date());
+}
+
+function dayClosure(day) {
+  return (state.dayClosures || []).find((item) => item.day === day && item.closed);
+}
+
+function dayRecord(day) {
+  return (state.dayClosures || []).find((item) => item.day === day);
+}
+
+function formatClosureTime(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleString("tr-TR", {
+    timeZone: "Europe/Istanbul",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function isPaymentDayClosed() {
+  return Boolean(dayClosure(paymentDay()));
+}
+
+function renderDayStatus() {
+  if (!els.dayStatus || !els.closeDayBtn || !els.reopenDayBtn) return;
+  const day = selectedDailyDate();
+  const record = dayRecord(day);
+  const closure = record?.closed ? record : null;
+  const isClosed = Boolean(closure);
+  const isAdmin = state.role === "admin";
+  const isFuture = day > paymentDay();
+
+  els.dayStatus.textContent = isClosed ? "Gün kapalı" : "Gün açık";
+  els.dayStatus.closest(".day-closing")?.classList.toggle("closed", isClosed);
+  els.dayStatusDetail.textContent = isClosed
+    ? `${closure.closed_by_name || "Admin"} kapattı${closure.closed_at ? ` · ${formatClosureTime(closure.closed_at)}` : ""}`
+    : isFuture
+      ? "İleri tarih kapatılamaz."
+      : "Ödeme alınabilir.";
+
+  els.closeDayBtn.hidden = !isAdmin || isClosed;
+  els.reopenDayBtn.hidden = !isAdmin || !isClosed;
+  els.closeDayBtn.disabled = writeBusy || isFuture;
+  els.reopenDayBtn.disabled = writeBusy;
+}
+
+function renderPaymentAvailability() {
+  const closed = isPaymentDayClosed();
+  document.querySelectorAll(".payment-day-notice").forEach((node) => {
+    node.hidden = !closed;
+    node.textContent = `${localDateLabel(paymentDay())} kapalı. Yeni ödeme alınamaz.`;
+  });
+
+  document.querySelectorAll("[data-action='pay'], [data-action='pay-installment']").forEach((button) => {
+    if (!button.dataset.dayLockedBase) {
+      button.dataset.dayLockedBase = button.disabled ? "disabled" : "enabled";
+    }
+    button.disabled = closed || button.dataset.dayLockedBase === "disabled";
+  });
+
+  [els.paymentForm, els.bulkPaymentForm].forEach((form) => {
+    if (!form) return;
+    form.querySelectorAll("input, select, button[type='submit'], [data-payment-kind]").forEach((control) => {
+      if (!control.dataset.dayLockedBase) {
+        control.dataset.dayLockedBase = control.disabled ? "disabled" : "enabled";
+      }
+      control.disabled = closed || control.dataset.dayLockedBase === "disabled";
+    });
+  });
+}
+
+async function changeDayClosed(closed) {
+  if (state.role !== "admin") return;
+  const day = selectedDailyDate();
+  const expectedVersion = dayRecord(day)?.version || 0;
+  const approved = await window.tahsilatApi.confirm({
+    title: closed ? "Gün kapatılsın mı?" : "Gün yeniden açılsın mı?",
+    message: `${localDateLabel(day)} ${closed ? "kapatılacak" : "yeniden açılacak"}.`,
+    detail: closed
+      ? "Bu tarihe yeni ödeme eklenemez ve mevcut ödeme değiştirilemez."
+      : "Bu tarihte düzeltme yapılabilir. İş bitince günü tekrar kapatın.",
+    confirmLabel: closed ? "Günü kapat" : "Yeniden aç",
+    danger: closed,
+  });
+  if (!approved) return;
+
+  apply(await store.setDayClosed(day, closed, expectedVersion));
+  render();
+  operationStatus(`${localDateLabel(day)} ${closed ? "kapatıldı" : "yeniden açıldı"}.`);
 }
 
 function getDailyRows(date = selectedDailyDate()) {
@@ -616,6 +733,7 @@ function dailyTotals(rows) {
 function renderDailyCollections() {
   const rows = getDailyRows();
   const totals = dailyTotals(rows);
+  renderDayStatus();
 
   els.dailyTotal.textContent = currency(totals.total);
   els.dailyCount.textContent = totals.count;
@@ -629,6 +747,7 @@ function renderDailyCollections() {
         <strong>Bu tarihte tahsilat yok</strong>
         <p>${escapeHtml(localDateLabel(selectedDailyDate()))} için kaydedilmiş ödeme bulunmuyor.</p>
       </div>`;
+    renderPaymentAvailability();
     return;
   }
 
@@ -657,6 +776,7 @@ function renderDailyCollections() {
         </div>`
       )
       .join("");
+  renderPaymentAvailability();
 }
 
 function renderReceipts() {
@@ -969,6 +1089,15 @@ async function deleteStudent() {
 }
 
 function openPaymentModal(studentId, installmentId) {
+  if (isPaymentDayClosed()) {
+    window.tahsilatApi.notify({
+      type: "warning",
+      title: "Gün kapalı",
+      message: `${localDateLabel(paymentDay())} için ödeme alınamaz.`,
+      detail: "Düzeltme gerekiyorsa admin önce günü yeniden açmalı.",
+    });
+    return;
+  }
   const student = state.students.find((item) => item.id === studentId);
   if (!student) return;
 
@@ -986,6 +1115,7 @@ function openPaymentModal(studentId, installmentId) {
   renderPaymentKindButtons(student, installmentKind(installment));
   renderPaymentSummary(student, installment);
   els.paymentModal.showModal();
+  renderPaymentAvailability();
 }
 
 function findPaymentInstallment(student, kind) {
@@ -1009,6 +1139,7 @@ function renderPaymentKindButtons(student, activeKind) {
     const remaining = kind === "stationery" ? categoryTotals.stationery.remaining : categoryTotals.tuition.remaining;
     button.classList.toggle("active", kind === activeKind);
     button.disabled = remaining <= 0;
+    button.dataset.dayLockedBase = button.disabled ? "disabled" : "enabled";
   });
 }
 
@@ -1024,6 +1155,11 @@ function renderPaymentSummary(student, installment) {
   amountInput.max = payableTotal;
   document.querySelector("#paymentMethod").value = "Nakit";
   document.querySelector("#paymentNote").value = "";
+  [amountInput, document.querySelector("#paymentMethod"), document.querySelector("#paymentNote"), els.paymentForm.querySelector("button[type='submit']")].forEach((control) => {
+    if (!control) return;
+    control.disabled = false;
+    control.dataset.dayLockedBase = "enabled";
+  });
   els.paymentSummary.innerHTML = `
     <strong>${escapeHtml(student.name)}</strong>
     <div class="payment-type-line">
@@ -1040,6 +1176,15 @@ function renderPaymentSummary(student, installment) {
 
 async function savePayment(event) {
   event.preventDefault();
+  if (isPaymentDayClosed()) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Gün kapalı",
+      message: `${localDateLabel(paymentDay())} için ödeme alınamaz.`,
+      detail: "Düzeltme gerekiyorsa admin önce günü yeniden açmalı.",
+    });
+    return;
+  }
   const student = state.students.find((item) => item.id === document.querySelector("#paymentStudentId").value);
   const installment = student?.installments.find((item) => item.id === document.querySelector("#paymentInstallmentId").value);
   if (!student || !installment) return;
@@ -1076,11 +1221,21 @@ async function savePayment(event) {
 }
 
 function openBulkPaymentModal() {
+  if (isPaymentDayClosed()) {
+    window.tahsilatApi.notify({
+      type: "warning",
+      title: "Gün kapalı",
+      message: `${localDateLabel(paymentDay())} için ödeme alınamaz.`,
+      detail: "Düzeltme gerekiyorsa admin önce günü yeniden açmalı.",
+    });
+    return;
+  }
   renderBulkStudentOptions();
   els.bulkPaymentForm.reset();
   document.querySelector("#bulkPaymentMethod").value = "Nakit";
   updateBulkPaymentSummary();
   els.bulkPaymentModal.showModal();
+  renderPaymentAvailability();
 }
 
 function updateBulkPaymentSummary() {
@@ -1092,11 +1247,16 @@ function updateBulkPaymentSummary() {
     amountInput.value = "";
     amountInput.max = "";
     amountInput.disabled = true;
+    amountInput.dataset.dayLockedBase = "disabled";
     if (submit) submit.disabled = true;
+    if (submit) submit.dataset.dayLockedBase = "disabled";
+    renderPaymentAvailability();
     return;
   }
   amountInput.disabled = false;
+  amountInput.dataset.dayLockedBase = "enabled";
   if (submit) submit.disabled = false;
+  if (submit) submit.dataset.dayLockedBase = "enabled";
 
   const totals = studentTotals(student);
   const open = unpaidInstallments(student);
@@ -1115,10 +1275,20 @@ function updateBulkPaymentSummary() {
     <p>${open.length} açık taksit, toplam ${currency(totals.remaining)} bakiye</p>
     <p>${escapeHtml(preview || "Dağıtım için tutar girin")}${more}</p>
   `;
+  renderPaymentAvailability();
 }
 
 async function saveBulkPayment(event) {
   event.preventDefault();
+  if (isPaymentDayClosed()) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Gün kapalı",
+      message: `${localDateLabel(paymentDay())} için ödeme alınamaz.`,
+      detail: "Düzeltme gerekiyorsa admin önce günü yeniden açmalı.",
+    });
+    return;
+  }
   const student = state.students.find((item) => item.id === els.bulkStudentId.value);
   if (!student) return;
 
@@ -1628,6 +1798,8 @@ document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => 
 document.querySelector("#exportBtn").addEventListener("click", exportData);
 document.querySelector("#dailyPdfBtn").addEventListener("click", exportDailyPdf);
 document.querySelector("#dailyExcelBtn").addEventListener("click", exportDailyExcel);
+els.closeDayBtn.addEventListener("click", runAction(() => changeDayClosed(true), { write: true }));
+els.reopenDayBtn.addEventListener("click", runAction(() => changeDayClosed(false), { write: true }));
 document.querySelector("#excelTemplateBtn").addEventListener("click", downloadStudentExcelTemplate);
 document.querySelector("#excelImportBtn").addEventListener("click", runAction(importStudentExcel, { write: true }));
 document.querySelector("#backupBtn").addEventListener("click", backupData);
@@ -1646,7 +1818,10 @@ els.studentStatusFilter.addEventListener("change", (event) => {
   state.studentStatusFilter = event.target.value;
   renderStudents();
 });
-els.dailyDate.addEventListener("change", renderDailyCollections);
+els.dailyDate.addEventListener("change", () => {
+  renderDailyCollections();
+  renderDayStatus();
+});
 els.paymentKindButtons.forEach((button) => {
   button.addEventListener("click", () => {
     const student = state.students.find((item) => item.id === document.querySelector("#paymentStudentId").value);
@@ -1655,6 +1830,7 @@ els.paymentKindButtons.forEach((button) => {
     if (!installment) return;
     renderPaymentKindButtons(student, button.dataset.paymentKind);
     renderPaymentSummary(student, installment);
+    renderPaymentAvailability();
   });
 });
 els.bulkStudentId.addEventListener("change", updateBulkPaymentSummary);
@@ -1848,8 +2024,10 @@ function clearScreen() {
   els.appShell.hidden = true;
   state.students = [];
   state.receipts = [];
+  state.dayClosures = [];
   state.openMonths = null;
   state.role = null;
+  state.businessDate = null;
   state.search = "";
   els.searchInput.value = "";
   importDraft = null;

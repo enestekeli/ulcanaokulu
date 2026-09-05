@@ -1,3 +1,22 @@
+# 1.5.0 - Gun Kapatma
+
+## Davranis
+
+- Gunluk Tahsilat ekraninda admin icin `Gunu kapat` ve `Yeniden ac` aksiyonlari eklendi.
+- Kapanan tarihe yeni odeme eklenemez, mevcut odeme iptal edilemez veya degistirilemez. Duzeltme gerekiyorsa admin once gunu yeniden acar.
+- Personel kapanis yapamaz ve yeniden acamaz; kapali gunleri raporda gorebilir.
+- Gun kapanis durumu canli senkronla diger bilgisayarlara gider. Acik odeme pencereleri de kapali gun uyarisi alir ve kaydetme engellenir.
+
+## Guvenlik
+
+- Gun kilidi arayuzle sinirli degildir; `record_payment_once`, `void_payment`, `payments` ve `payment_lines` seviyesinde DB tarafinda da kontrol edilir.
+- Ayni okul ve tarih icin advisory lock kullanilir. Kapanis ve odeme ayni anda gelirse biri bitmeden digeri yazamaz.
+- `day_closures` tablosu RLS ile korunur. Client dogrudan yazamaz; sadece admin RPC uzerinden degistirebilir.
+
+## Dagitim
+
+Yeni DB kurulumu sirasi: CANLI_DB_SEMA.sql, OKUL_MIGRASYONU.sql, CANLI_IYILESTIRME.sql, GUN_KAPATMA.sql.
+
 # 1.4.0 - Toplu Aktarim, Canli Senkron ve Guvenlik
 
 ## Davranis

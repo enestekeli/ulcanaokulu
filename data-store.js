@@ -73,7 +73,7 @@ const DataStore = (() => {
     }
 
     function state(extra) {
-      return { students, receipts, ...extra };
+      return { students, receipts, dayClosures: [], ...extra };
     }
 
     function findStudent(id) {
@@ -252,7 +252,7 @@ const DataStore = (() => {
       },
     });
 
-    let cached = { students: [], receipts: [] };
+    let cached = { students: [], receipts: [], dayClosures: [] };
     let revision = null;
     let generation = 0;
     let queue = Promise.resolve();
@@ -272,13 +272,13 @@ const DataStore = (() => {
     function clearCache() {
       generation += 1;
       revision = null;
-      cached = { students: [], receipts: [] };
+      cached = { students: [], receipts: [], dayClosures: [] };
       pendingRequests.clear();
       activeRequests.forEach(controller => controller.abort());
     }
 
     function state(extra) {
-      return { students: cached.students, receipts: cached.receipts, ...extra };
+      return { students: cached.students, receipts: cached.receipts, dayClosures: cached.dayClosures || [], ...extra };
     }
 
     function snapshot() {
@@ -303,6 +303,7 @@ const DataStore = (() => {
         "40001": "Kayıt başka bilgisayarda değişti. Pencereyi kapatıp yeniden açın.",
         "23503": "Ödeme işlenmiş taksit kaldırılamaz. Mevcut taksit tutarlarını düzenleyin.",
         "23505": "Bu kayıt zaten mevcut.",
+        "PDC01": "Bu gün kapatılmış. İşlem için adminin günü yeniden açması gerekiyor.",
         "PGRST202": "Veritabanı güncellemesi eksik. CANLI_IYILESTIRME.sql uygulanmalı.",
       };
       const out = new Error(messages[error.code] || error.message || fallback);
@@ -339,10 +340,10 @@ const DataStore = (() => {
         throw error;
       }
       if (gate.rows) {
-        cached = db.fromDatabase(gate.rows, api);
+        cached = { ...db.fromDatabase(gate.rows, api), dayClosures: gate.rows.dayClosures || [] };
         revision = gate.revision;
       }
-      return state({ changed: Boolean(gate.rows), role: gate.role });
+      return state({ changed: Boolean(gate.rows), role: gate.role, businessDate: gate.businessDate });
     }
 
     function subscribeToChanges(callback, onStatus = () => {}) {
@@ -354,7 +355,7 @@ const DataStore = (() => {
         if (stopped || timer) return;
         timer = setTimeout(() => { timer = null; callback(); }, 150);
       };
-      const tables = ["students", "installments", "payments", "payment_lines", "app_control", "profiles"];
+      const tables = ["students", "installments", "payments", "payment_lines", "day_closures", "app_control", "profiles"];
       let channel = client.channel(`ulc-live-sync-${Date.now()}`);
       tables.forEach((table) => {
         channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, schedule);
@@ -456,6 +457,17 @@ const DataStore = (() => {
         throwDb(error, "Kill switch çalıştırılamadı");
       },
 
+      async setDayClosed(day, closed, expectedVersion = 0) {
+        return exclusive(async () => {
+          await rpc("set_day_closed", {
+            p_day: day,
+            p_closed: Boolean(closed),
+            p_expected_version: expectedVersion || 0,
+          });
+          return loadRows({ force: true });
+        });
+      },
+
       async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
         return exclusive(async () => {
           const key = JSON.stringify({ studentId, installmentId, amount, method, note });
@@ -472,7 +484,7 @@ const DataStore = (() => {
             data = await rpc("record_payment_once", { p_request_id: request.id, p_payload: request.payload }, 90000);
           } catch (error) {
             // Kesin DB reddinde duzeltilebilir; ag hatasinda ayni anahtar korunur.
-            if (/^(22|23|40|42)/.test(error.code || "")) pendingRequests.delete(key);
+            if (/^(22|23|40|42|PDC01)/.test(error.code || "")) pendingRequests.delete(key);
             throw error;
           }
           const paymentId = Array.isArray(data) ? data[0]?.payment_id : data?.payment_id;

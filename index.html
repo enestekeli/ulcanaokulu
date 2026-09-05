@@ -230,6 +230,16 @@
               <button class="small-button" type="button" id="dailyExcelBtn">Excel</button>
             </div>
           </div>
+          <div class="day-closing" aria-live="polite">
+            <div class="day-closing-info">
+              <strong id="dayStatus">Gün açık</strong>
+              <span id="dayStatusDetail"></span>
+            </div>
+            <div class="day-closing-actions">
+              <button class="small-button" type="button" id="closeDayBtn" hidden>Günü kapat</button>
+              <button class="small-button" type="button" id="reopenDayBtn" hidden>Yeniden aç</button>
+            </div>
+          </div>
           <div class="daily-summary" aria-label="Günlük tahsilat özeti">
             <div>
               <span>Toplam tahsilat</span>
@@ -378,6 +388,7 @@
           Öğrenci
           <select id="bulkStudentId" required></select>
         </label>
+        <p class="payment-day-notice" role="status" hidden>Gün kapalı. Yeni ödeme alınamaz.</p>
         <div class="payment-summary" id="bulkPaymentSummary"></div>
         <label>
           Ödenen toplam tutar
@@ -422,6 +433,7 @@
           <button class="active" type="button" data-payment-kind="tuition">Eğitim</button>
           <button type="button" data-payment-kind="stationery">Kırtasiye</button>
         </div>
+        <p class="payment-day-notice" role="status" hidden>Gün kapalı. Yeni ödeme alınamaz.</p>
         <div class="payment-summary" id="paymentSummary"></div>
 
         <label>
