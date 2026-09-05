@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict zH9HuZT1oygusXWzEfObQyomL4cA6X3PBlG4mvcXr0if0Wd85lPEXyqtxOTVFHZ
+\restrict pMe2wYdNer3X6190g0tPmZdBw1dDGeUrz7D3P9yejy9Nmz6RzFhggRCTv8MA9wF
 
 -- Dumped from database version 17.6
 -- Dumped by pg_dump version 17.11 (Ubuntu 17.11-1.pgdg24.04+2)
@@ -30,6 +30,7 @@ DROP POLICY IF EXISTS payments_read ON public.payments;
 DROP POLICY IF EXISTS payment_lines_read ON public.payment_lines;
 DROP POLICY IF EXISTS installments_read ON public.installments;
 DROP POLICY IF EXISTS installments_admin_write ON public.installments;
+DROP POLICY IF EXISTS day_closures_read ON public.day_closures;
 DROP POLICY IF EXISTS app_control_read ON public.app_control;
 DROP POLICY IF EXISTS app_control_admin_write ON public.app_control;
 ALTER TABLE IF EXISTS ONLY public.students DROP CONSTRAINT IF EXISTS students_updated_by_fkey;
@@ -45,6 +46,9 @@ ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS payments_cr
 ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS payment_lines_payment_id_fkey;
 ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS payment_lines_installment_id_fkey;
 ALTER TABLE IF EXISTS ONLY public.installments DROP CONSTRAINT IF EXISTS installments_student_id_fkey;
+ALTER TABLE IF EXISTS ONLY public.day_closures DROP CONSTRAINT IF EXISTS day_closures_school_id_fkey;
+ALTER TABLE IF EXISTS ONLY public.day_closures DROP CONSTRAINT IF EXISTS day_closures_reopened_by_fkey;
+ALTER TABLE IF EXISTS ONLY public.day_closures DROP CONSTRAINT IF EXISTS day_closures_closed_by_fkey;
 ALTER TABLE IF EXISTS ONLY public.app_control DROP CONSTRAINT IF EXISTS app_control_updated_by_fkey;
 DROP TRIGGER IF EXISTS trg_version_student ON public.students;
 DROP TRIGGER IF EXISTS trg_sync_revision ON public.students;
@@ -53,6 +57,7 @@ DROP TRIGGER IF EXISTS trg_sync_revision ON public.profiles;
 DROP TRIGGER IF EXISTS trg_sync_revision ON public.payments;
 DROP TRIGGER IF EXISTS trg_sync_revision ON public.payment_lines;
 DROP TRIGGER IF EXISTS trg_sync_revision ON public.installments;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.day_closures;
 DROP TRIGGER IF EXISTS trg_sync_revision ON public.app_control;
 DROP TRIGGER IF EXISTS trg_students_touch ON public.students;
 DROP TRIGGER IF EXISTS trg_student_version ON public.payments;
@@ -60,6 +65,8 @@ DROP TRIGGER IF EXISTS trg_student_version ON public.installments;
 DROP TRIGGER IF EXISTS trg_student_school ON public.students;
 DROP TRIGGER IF EXISTS trg_profiles_touch ON public.profiles;
 DROP TRIGGER IF EXISTS trg_installments_touch ON public.installments;
+DROP TRIGGER IF EXISTS trg_guard_payment_line_day ON public.payment_lines;
+DROP TRIGGER IF EXISTS trg_guard_payment_day ON public.payments;
 DROP INDEX IF EXISTS public.idx_students_school;
 DROP INDEX IF EXISTS public.idx_students_active;
 DROP INDEX IF EXISTS public.idx_payments_student;
@@ -77,6 +84,7 @@ ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS payments_re
 ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS payments_pkey;
 ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS payment_lines_pkey;
 ALTER TABLE IF EXISTS ONLY public.installments DROP CONSTRAINT IF EXISTS installments_pkey;
+ALTER TABLE IF EXISTS ONLY public.day_closures DROP CONSTRAINT IF EXISTS day_closures_pkey;
 ALTER TABLE IF EXISTS ONLY public.app_control DROP CONSTRAINT IF EXISTS app_control_pkey;
 ALTER TABLE IF EXISTS ONLY app_private.sync_revision DROP CONSTRAINT IF EXISTS sync_revision_pkey;
 ALTER TABLE IF EXISTS ONLY app_private.requests DROP CONSTRAINT IF EXISTS requests_pkey;
@@ -92,6 +100,7 @@ DROP VIEW IF EXISTS public.installment_state;
 DROP TABLE IF EXISTS public.payments;
 DROP TABLE IF EXISTS public.payment_lines;
 DROP TABLE IF EXISTS public.installments;
+DROP TABLE IF EXISTS public.day_closures;
 DROP TABLE IF EXISTS public.app_control;
 DROP TABLE IF EXISTS app_private.sync_revision;
 DROP TABLE IF EXISTS app_private.requests;
@@ -101,6 +110,7 @@ DROP FUNCTION IF EXISTS public.touch_updated_at();
 DROP FUNCTION IF EXISTS public.sync_version();
 DROP FUNCTION IF EXISTS public.sync_state(p_revision text, p_data boolean);
 DROP FUNCTION IF EXISTS public.set_student_school();
+DROP FUNCTION IF EXISTS public.set_day_closed(p_day date, p_closed boolean, p_expected_version bigint);
 DROP FUNCTION IF EXISTS public.save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint);
 DROP FUNCTION IF EXISTS public.rls_auto_enable();
 DROP FUNCTION IF EXISTS public.record_payment_once(p_request_id uuid, p_payload jsonb);
@@ -114,8 +124,12 @@ DROP FUNCTION IF EXISTS public.current_role_name();
 DROP FUNCTION IF EXISTS public.can_use();
 DROP FUNCTION IF EXISTS public.app_enabled();
 DROP FUNCTION IF EXISTS app_private.version_student();
+DROP FUNCTION IF EXISTS app_private.lock_payment_day(p_school smallint, p_day date);
+DROP FUNCTION IF EXISTS app_private.guard_payment_line_day();
+DROP FUNCTION IF EXISTS app_private.guard_payment_day();
 DROP FUNCTION IF EXISTS app_private.bump_student();
 DROP FUNCTION IF EXISTS app_private.bump_revision();
+DROP FUNCTION IF EXISTS app_private.assert_payment_day_open(p_school smallint, p_day date);
 DROP SCHEMA IF EXISTS public;
 DROP SCHEMA IF EXISTS app_private;
 --
@@ -137,6 +151,22 @@ CREATE SCHEMA public;
 --
 
 COMMENT ON SCHEMA public IS 'standard public schema';
+
+
+--
+-- Name: assert_payment_day_open(smallint, date); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.assert_payment_day_open(p_school smallint, p_day date) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+begin
+  perform app_private.lock_payment_day(p_school,p_day);
+  if exists(select 1 from public.day_closures where school_id=p_school and day=p_day and closed) then
+    raise exception 'Gun kapali. Once yonetici gunu yeniden acmali.' using errcode='PDC01';
+  end if;
+end $$;
 
 
 --
@@ -169,6 +199,69 @@ begin
     update public.students set version = version + 1 where id = new.student_id;
   end if;
   return null;
+end $$;
+
+
+--
+-- Name: guard_payment_day(); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.guard_payment_day() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare school smallint;
+begin
+  if TG_OP <> 'INSERT' then
+    select school_id into school from public.students where id=old.student_id;
+    perform app_private.assert_payment_day_open(school,old.paid_on);
+  end if;
+  if TG_OP <> 'DELETE' then
+    select school_id into school from public.students where id=new.student_id;
+    perform app_private.assert_payment_day_open(school,new.paid_on);
+    return new;
+  end if;
+  return old;
+end $$;
+
+
+--
+-- Name: guard_payment_line_day(); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.guard_payment_line_day() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare school smallint; payment_day date;
+begin
+  if TG_OP <> 'INSERT' then
+    select s.school_id,p.paid_on into school,payment_day from public.payments p
+      join public.students s on s.id=p.student_id where p.id=old.payment_id;
+    -- Parent DELETE zaten guard_payment_day tarafindan kontrol edildi.
+    if found then perform app_private.assert_payment_day_open(school,payment_day); end if;
+  end if;
+  if TG_OP <> 'DELETE' then
+    select s.school_id,p.paid_on into school,payment_day from public.payments p
+      join public.students s on s.id=p.student_id where p.id=new.payment_id;
+    if found then perform app_private.assert_payment_day_open(school,payment_day); end if;
+    return new;
+  end if;
+  return old;
+end $$;
+
+
+--
+-- Name: lock_payment_day(smallint, date); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.lock_payment_day(p_school smallint, p_day date) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO ''
+    AS $$
+begin
+  if p_school is null or p_day is null then raise exception 'Gecersiz odeme gunu'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(634000 + p_school::integer, p_day - date '2000-01-01');
 end $$;
 
 
@@ -426,6 +519,7 @@ CREATE FUNCTION public.record_payment_once(p_request_id uuid, p_payload jsonb) R
     SET search_path TO ''
     AS $$
 declare r app_private.requests; v_result jsonb; v_id uuid := (p_payload->>'p_student_id')::uuid;
+  v_day date := coalesce((p_payload->>'p_paid_on')::date,(statement_timestamp() at time zone 'Europe/Istanbul')::date);
 begin
   if auth.uid() is null or not public.can_use() then raise exception 'Yetkisiz' using errcode='42501'; end if;
   if not exists(select 1 from public.students where id=v_id and school_id=public.current_school_id() and archived_at is null) then
@@ -434,9 +528,11 @@ begin
   insert into app_private.requests(id,user_id,kind,payload) values(p_request_id,auth.uid(),'payment',p_payload) on conflict do nothing;
   select * into r from app_private.requests where id=p_request_id for update;
   if r.user_id<>auth.uid() or r.kind<>'payment' or r.payload<>p_payload then raise exception 'Islem anahtari uyusmuyor' using errcode='42501'; end if;
+  -- Cevabi kaybolan, zaten kayitli odemenin makbuzu kapali gunde de alinabilir.
   if r.result is not null then return r.result; end if;
+  perform app_private.assert_payment_day_open(public.current_school_id(),v_day);
   select to_jsonb(p) into v_result from public.record_payment(v_id,p_payload->>'p_method',p_payload->>'p_note',
-    p_payload->'p_lines',coalesce(p_payload->'p_rebalance','[]'::jsonb),coalesce((p_payload->>'p_paid_on')::date,current_date)) p;
+    p_payload->'p_lines',coalesce(p_payload->'p_rebalance','[]'::jsonb),v_day) p;
   perform public.validate_student_plan(v_id);
   update app_private.requests set result=v_result where id=p_request_id;
   return v_result;
@@ -522,6 +618,43 @@ end $$;
 
 
 --
+-- Name: set_day_closed(date, boolean, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.set_day_closed(p_day date, p_closed boolean, p_expected_version bigint DEFAULT 0) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare s smallint := public.current_school_id(); r public.day_closures; actor text;
+begin
+  if auth.uid() is null or not public.is_admin() or s is null then
+    raise exception 'Gun kapatma/acma icin admin yetkisi gerekir' using errcode='42501';
+  end if;
+  if p_day is null or p_closed is null or p_day > (statement_timestamp() at time zone 'Europe/Istanbul')::date then
+    raise exception 'Gelecekteki gun kapatilamaz' using errcode='22023';
+  end if;
+  perform app_private.lock_payment_day(s,p_day);
+  select * into r from public.day_closures where school_id=s and day=p_day;
+  if coalesce(r.closed,false)=p_closed then return to_jsonb(r); end if;
+  if p_expected_version is distinct from coalesce(r.version,0) then
+    raise exception 'Gun durumu baska bilgisayarda degisti' using errcode='40001';
+  end if;
+  select coalesce(full_name,'Admin') into actor from public.profiles where id=auth.uid();
+  insert into public.day_closures(school_id,day,closed,closed_at,closed_by,closed_by_name)
+    values(s,p_day,true,clock_timestamp(),auth.uid(),actor)
+  on conflict(school_id,day) do update set
+    closed=p_closed,version=day_closures.version+1,
+    closed_at=case when p_closed then clock_timestamp() else day_closures.closed_at end,
+    closed_by=case when p_closed then auth.uid() else day_closures.closed_by end,
+    closed_by_name=case when p_closed then actor else day_closures.closed_by_name end,
+    reopened_at=case when not p_closed then clock_timestamp() else day_closures.reopened_at end,
+    reopened_by=case when not p_closed then auth.uid() else day_closures.reopened_by end
+  returning * into r;
+  return to_jsonb(r);
+end $$;
+
+
+--
 -- Name: set_student_school(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -553,18 +686,18 @@ declare v_profile public.profiles; v_revision text; v_result jsonb;
 begin
   if auth.uid() is null then return jsonb_build_object('needsLogin',true); end if;
   if not public.app_enabled() then return jsonb_build_object('reason','disabled'); end if;
-  select * into v_profile from public.profiles where id = auth.uid();
-  if not coalesce(v_profile.active,false) or v_profile.school_id is null then
-    return jsonb_build_object('reason','inactive');
-  end if;
+  select * into v_profile from public.profiles where id=auth.uid();
+  if not coalesce(v_profile.active,false) or v_profile.school_id is null then return jsonb_build_object('reason','inactive'); end if;
   v_revision := auth.uid()::text || ':' || public.sync_version();
-  v_result := jsonb_build_object('ok',true,'role',v_profile.role,'revision',v_revision);
-  if not p_data or p_revision = v_revision then return v_result; end if;
-  return v_result || jsonb_build_object('rows', jsonb_build_object(
-    'students', coalesce((select jsonb_agg(s order by s.name,s.id) from public.students s),'[]'::jsonb),
-    'installments', coalesce((select jsonb_agg(i order by i.id) from public.installments i),'[]'::jsonb),
-    'payments', coalesce((select jsonb_agg(p order by p.created_at desc,p.id) from public.payments p),'[]'::jsonb),
-    'paymentLines', coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l),'[]'::jsonb)
+  v_result := jsonb_build_object('ok',true,'role',v_profile.role,'revision',v_revision,
+    'businessDate',(statement_timestamp() at time zone 'Europe/Istanbul')::date);
+  if not p_data or p_revision=v_revision then return v_result; end if;
+  return v_result || jsonb_build_object('rows',jsonb_build_object(
+    'students',coalesce((select jsonb_agg(s order by s.name,s.id) from public.students s),'[]'::jsonb),
+    'installments',coalesce((select jsonb_agg(i order by i.id) from public.installments i),'[]'::jsonb),
+    'payments',coalesce((select jsonb_agg(p order by p.created_at desc,p.id) from public.payments p),'[]'::jsonb),
+    'paymentLines',coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l),'[]'::jsonb),
+    'dayClosures',coalesce((select jsonb_agg(d order by d.day) from public.day_closures d),'[]'::jsonb)
   ));
 end $$;
 
@@ -628,12 +761,14 @@ CREATE FUNCTION public.void_payment(p_payment_id uuid, p_reason text) RETURNS vo
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
-declare v_student uuid;
+declare v_student uuid; v_day date;
 begin
   if auth.uid() is null or not public.is_admin() then raise exception 'Yetkisiz' using errcode='42501'; end if;
-  select s.id into v_student from public.students s join public.payments p on p.student_id=s.id
-    where p.id=p_payment_id and s.school_id=public.current_school_id() for update of s;
+  select s.id,p.paid_on into v_student,v_day from public.students s join public.payments p on p.student_id=s.id
+    where p.id=p_payment_id and s.school_id=public.current_school_id();
   if v_student is null then raise exception 'Odeme bulunamadi' using errcode='42501'; end if;
+  perform app_private.assert_payment_day_open(public.current_school_id(),v_day);
+  perform 1 from public.students where id=v_student for update;
   update public.payments set voided_at=now(),voided_by=auth.uid(),void_reason=coalesce(p_reason,'')
     where id=p_payment_id and voided_at is null;
   if not found then raise exception 'Odeme zaten iptal edilmis'; end if;
@@ -680,6 +815,23 @@ CREATE TABLE public.app_control (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
     CONSTRAINT app_control_id_check CHECK ((id = 1))
+);
+
+
+--
+-- Name: day_closures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.day_closures (
+    school_id smallint NOT NULL,
+    day date NOT NULL,
+    closed boolean DEFAULT false NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    closed_at timestamp with time zone,
+    closed_by uuid,
+    closed_by_name text,
+    reopened_at timestamp with time zone,
+    reopened_by uuid
 );
 
 
@@ -888,7 +1040,7 @@ COPY app_private.requests (id, user_id, kind, payload, result, created_at) FROM 
 --
 
 COPY app_private.sync_revision (id, version) FROM stdin;
-1	3
+1	4
 \.
 
 
@@ -898,6 +1050,14 @@ COPY app_private.sync_revision (id, version) FROM stdin;
 
 COPY public.app_control (id, db_enabled, message, updated_at, updated_by) FROM stdin;
 1	t		2026-09-05 01:10:37.82035+00	\N
+\.
+
+
+--
+-- Data for Name: day_closures; Type: TABLE DATA; Schema: public; Owner: -
+--
+
+COPY public.day_closures (school_id, day, closed, version, closed_at, closed_by, closed_by_name, reopened_at, reopened_by) FROM stdin;
 \.
 
 
@@ -2025,6 +2185,14 @@ ALTER TABLE ONLY public.app_control
 
 
 --
+-- Name: day_closures day_closures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.day_closures
+    ADD CONSTRAINT day_closures_pkey PRIMARY KEY (school_id, day);
+
+
+--
 -- Name: installments installments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2153,6 +2321,20 @@ CREATE INDEX idx_students_school ON public.students USING btree (school_id);
 
 
 --
+-- Name: payments trg_guard_payment_day; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_guard_payment_day BEFORE INSERT OR DELETE OR UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION app_private.guard_payment_day();
+
+
+--
+-- Name: payment_lines trg_guard_payment_line_day; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_guard_payment_line_day BEFORE INSERT OR DELETE OR UPDATE ON public.payment_lines FOR EACH ROW EXECUTE FUNCTION app_private.guard_payment_line_day();
+
+
+--
 -- Name: installments trg_installments_touch; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -2199,6 +2381,13 @@ CREATE TRIGGER trg_students_touch BEFORE UPDATE ON public.students FOR EACH ROW 
 --
 
 CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.app_control FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: day_closures trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.day_closures FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
 
 
 --
@@ -2256,6 +2445,30 @@ CREATE TRIGGER trg_version_student BEFORE UPDATE ON public.students FOR EACH ROW
 
 ALTER TABLE ONLY public.app_control
     ADD CONSTRAINT app_control_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES auth.users(id);
+
+
+--
+-- Name: day_closures day_closures_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.day_closures
+    ADD CONSTRAINT day_closures_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES auth.users(id);
+
+
+--
+-- Name: day_closures day_closures_reopened_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.day_closures
+    ADD CONSTRAINT day_closures_reopened_by_fkey FOREIGN KEY (reopened_by) REFERENCES auth.users(id);
+
+
+--
+-- Name: day_closures day_closures_school_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.day_closures
+    ADD CONSTRAINT day_closures_school_id_fkey FOREIGN KEY (school_id) REFERENCES public.schools(id);
 
 
 --
@@ -2392,6 +2605,19 @@ CREATE POLICY app_control_admin_write ON public.app_control FOR UPDATE TO authen
 --
 
 CREATE POLICY app_control_read ON public.app_control FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: day_closures; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.day_closures ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: day_closures day_closures_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY day_closures_read ON public.day_closures FOR SELECT TO authenticated USING ((( SELECT public.can_use() AS can_use) AND (school_id = ( SELECT public.current_school_id() AS current_school_id))));
 
 
 --
@@ -2547,6 +2773,13 @@ GRANT USAGE ON SCHEMA public TO service_role;
 
 
 --
+-- Name: FUNCTION assert_payment_day_open(p_school smallint, p_day date); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.assert_payment_day_open(p_school smallint, p_day date) FROM PUBLIC;
+
+
+--
 -- Name: FUNCTION bump_revision(); Type: ACL; Schema: app_private; Owner: -
 --
 
@@ -2558,6 +2791,27 @@ REVOKE ALL ON FUNCTION app_private.bump_revision() FROM PUBLIC;
 --
 
 REVOKE ALL ON FUNCTION app_private.bump_student() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION guard_payment_day(); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.guard_payment_day() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION guard_payment_line_day(); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.guard_payment_line_day() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION lock_payment_day(p_school smallint, p_day date); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.lock_payment_day(p_school smallint, p_day date) FROM PUBLIC;
 
 
 --
@@ -2660,6 +2914,14 @@ GRANT ALL ON FUNCTION public.save_student_graph(p_student jsonb, p_installments 
 
 
 --
+-- Name: FUNCTION set_day_closed(p_day date, p_closed boolean, p_expected_version bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.set_day_closed(p_day date, p_closed boolean, p_expected_version bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.set_day_closed(p_day date, p_closed boolean, p_expected_version bigint) TO authenticated;
+
+
+--
 -- Name: FUNCTION set_student_school(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -2718,6 +2980,14 @@ GRANT SELECT ON TABLE public.app_control TO authenticated;
 --
 
 GRANT UPDATE(db_enabled) ON TABLE public.app_control TO authenticated;
+
+
+--
+-- Name: TABLE day_closures; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.day_closures TO service_role;
+GRANT SELECT ON TABLE public.day_closures TO authenticated;
 
 
 --
@@ -2858,5 +3128,5 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 -- PostgreSQL database dump complete
 --
 
-\unrestrict zH9HuZT1oygusXWzEfObQyomL4cA6X3PBlG4mvcXr0if0Wd85lPEXyqtxOTVFHZ
+\unrestrict pMe2wYdNer3X6190g0tPmZdBw1dDGeUrz7D3P9yejy9Nmz6RzFhggRCTv8MA9wF
 
