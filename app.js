@@ -100,38 +100,60 @@ const els = {
   logoutBtn: document.querySelector("#logoutBtn"),
 };
 
-let autoBackupTimer = null;
 let stopLiveSync = null;
 let livePollTimer = null;
+let gateRetryTimer = null;
 let refreshInFlight = false;
 let pendingRemoteRefresh = false;
+let writeBusy = false;
+let uiGeneration = 0;
+let importDraft = null;
 
-// Depo her yazmadan sonra cagirir: localStorage tek basina kalici degil, disk
-// uzerine sessiz anlik yedek yazilir (yazma firtinasini onlemek icin gecikmeli).
-function scheduleAutoBackup(getSnapshot) {
-  clearTimeout(autoBackupTimer);
-  autoBackupTimer = setTimeout(() => {
-    window.tahsilatApi
-      .autoBackup({ content: getSnapshot() })
-      .then((result) => {
-        if (result?.ok) {
-          els.backupStatus.textContent = `Otomatik yedek güncellendi: ${new Date().toLocaleTimeString("tr-TR", {
-            hour: "2-digit",
-            minute: "2-digit",
-          })}`;
-        }
-      })
-      .catch(() => {
-        els.backupStatus.textContent = "Otomatik yedek alınamadı. Veri menüsünden manuel yedek alın.";
-      });
-  }, 1200);
+function operationStatus(message, busy = false) {
+  const status = document.querySelector("#operationStatus");
+  status.hidden = !message;
+  status.querySelector("span").textContent = message;
+  status.querySelector("progress").hidden = !busy;
+}
+
+function runAction(action, { write = false } = {}) {
+  return async (event) => {
+    event?.preventDefault();
+    if (write && writeBusy) return;
+    const button = event?.currentTarget?.matches("button") ? event.currentTarget : event?.currentTarget?.querySelector("button[type='submit']");
+    const wasDisabled = button?.disabled;
+    if (button) button.disabled = true;
+    if (write) writeBusy = true;
+    try {
+      await action(event);
+    } catch (error) {
+      if (!els.appShell.hidden) {
+        operationStatus(error.message || "İşlem tamamlanamadı.");
+        await window.tahsilatApi.notify({ type: "error", title: "İşlem tamamlanamadı", message: error.message || "Bağlantıyı kontrol edip tekrar deneyin." });
+      }
+    } finally {
+      if (button) button.disabled = wasDisabled;
+      if (write) {
+        writeBusy = false;
+        refreshFromStore();
+      }
+    }
+  };
+}
+
+function applyPermissions() {
+  document.querySelectorAll("#openStudentModal, #excelImportBtn, [data-action='edit'], [data-action='new-student']").forEach(button => {
+    button.hidden = state.role !== "admin";
+  });
 }
 
 // Depo yazma sonucunu ekrandaki kopyaya uygular. Tek giris noktasi olmasi,
 // ekranin depoyla ayrisamamasini garanti ediyor.
 function apply(result) {
+  if (els.appShell.hidden) return result;
   state.students = result.students;
   state.receipts = result.receipts;
+  if (result.role) state.role = result.role;
   return result;
 }
 
@@ -147,6 +169,7 @@ function currency(value) {
 }
 
 async function normalizeData() {
+  if (store.kind === "supabase") return;
   let changed = false;
   if (!Array.isArray(state.students)) state.students = [];
   if (!Array.isArray(state.receipts)) state.receipts = [];
@@ -225,11 +248,14 @@ function studentCategoryTotals(student) {
 
 function render() {
   renderMetrics();
-  renderStudents();
-  renderPaymentFilter();
-  renderInstallments();
-  renderDailyCollections();
-  renderReceipts();
+  if (state.activeView === "students") renderStudents();
+  if (state.activeView === "payments") {
+    renderPaymentFilter();
+    renderInstallments();
+  }
+  if (state.activeView === "daily") renderDailyCollections();
+  if (state.activeView === "receipts") renderReceipts();
+  applyPermissions();
 }
 
 function renderMetrics() {
@@ -365,7 +391,8 @@ function renderStudents() {
 
 function openMonthsModal(studentId) {
   const student = state.students.find((item) => item.id === studentId);
-  if (!student) return;
+  if (!student) { els.monthsModal.close(); return; }
+  els.monthsModal.dataset.studentId = studentId;
 
   const openInstallments = unpaidInstallments(student);
   const totals = studentTotals(student);
@@ -390,7 +417,7 @@ function openMonthsModal(studentId) {
         .join("")
     : `<div class="empty"><strong>Kalan taksit yok</strong><p>Bu öğrencinin tüm taksitleri tahsil edilmiş.</p></div>`;
 
-  els.monthsModal.showModal();
+  if (!els.monthsModal.open) els.monthsModal.showModal();
 }
 
 function renderPaymentFilter() {
@@ -680,8 +707,10 @@ function renderReceipts() {
 }
 
 function openStudentModal(student) {
+  if (state.role !== "admin") return;
   const tuitionInstallments = (student?.installments || []).filter((item) => item.type !== "stationery");
   els.studentForm.reset();
+  els.studentForm.dataset.version = student?.version ?? "";
   document.querySelector("#studentId").value = student?.id || "";
   document.querySelector("#studentName").value = student?.name || "";
   document.querySelector("#totalFee").value = student?.totalFee || "";
@@ -891,21 +920,18 @@ async function saveStudent(event) {
   if (current && !keepInstallments) {
     const paid = studentTotals(current).paid;
     if (paid > 0) {
-      const approved = await window.tahsilatApi.confirm({
-        title: "Taksit planı yenilenecek",
-        message: `${current.name} için taksit planı sıfırdan kurulacak.`,
-        detail: `Toplam tutar, taksit sayısı veya başlangıç ayı değiştiği için plan yeniden üretilir. Taksitlere işlenmiş ${currency(
-          paid
-        )} tutarındaki ödeme kaydı silinir; kesilmiş makbuzlar Makbuzlar listesinde kalır.`,
-        confirmLabel: "Planı yenile",
-        danger: true,
+      await window.tahsilatApi.notify({
+        type: "warning", title: "Ödenmiş taksitler korunmalı",
+        message: "Ödeme alınmış öğrencinin aylarını veya taksit sayısını değiştiremezsiniz.",
+        detail: "Mevcut taksitlerin tutarlarını düzenleyebilirsiniz.",
       });
-      if (!approved) return;
+      return;
     }
   }
 
   const student = {
     id,
+    version: els.studentForm.dataset.version || null,
     name: document.querySelector("#studentName").value.trim(),
     motherName: document.querySelector("#motherName").value.trim(),
     motherPhone: document.querySelector("#motherPhone").value.trim(),
@@ -929,12 +955,10 @@ async function deleteStudent() {
 
   const totals = studentTotals(student);
   const approved = await window.tahsilatApi.confirm({
-    title: "Öğrenci silinecek",
-    message: `${student.name} kalıcı olarak silinsin mi?`,
-    detail: `${student.installments.length} taksit ve bu taksitlere işlenmiş ${currency(
-      totals.paid
-    )} tutarındaki ödeme kaydı birlikte silinir. Bu işlem geri alınamaz; kesilmiş makbuzlar Makbuzlar listesinde kalır.`,
-    confirmLabel: "Sil",
+    title: "Öğrenci arşivlenecek",
+    message: `${student.name} aktif listeden kaldırılsın mı?`,
+    detail: "Taksitler ve ödeme kayıtları veritabanında korunur. Kesilmiş makbuzlar listede kalır.",
+    confirmLabel: "Arşivle",
     danger: true,
   });
   if (!approved) return;
@@ -1367,7 +1391,11 @@ async function exportData() {
       ];
     }),
   ];
-  const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll('"', '""')}"`).join(";")).join("\n");
+  const csv = rows.map((row) => row.map((cell) => {
+    let value = String(cell ?? "");
+    if (typeof cell === "string" && /^[\s]*[=+@-]/.test(value)) value = "'" + value;
+    return `"${value.replaceAll('"', '""')}"`;
+  }).join(";")).join("\n");
   await window.tahsilatApi.saveFile({
     content: `\ufeff${csv}`,
     fileName: `tahsilat-listesi-${new Date().toISOString().slice(0, 10)}.csv`,
@@ -1398,7 +1426,9 @@ async function downloadStudentExcelTemplate() {
 }
 
 async function importStudentExcel() {
+  operationStatus("Excel dosyası okunuyor...", true);
   const file = await window.tahsilatApi.openStudentExcel();
+  operationStatus("");
   if (file?.canceled) return;
 
   if (file?.error) {
@@ -1411,7 +1441,11 @@ async function importStudentExcel() {
     return;
   }
 
-  const { students, errors } = normalizeStudentImportRows(file.rows, currentYear);
+  const fingerprint = JSON.stringify(file.rows);
+  if (!importDraft || importDraft.fingerprint !== fingerprint) {
+    importDraft = { fingerprint, ...normalizeStudentImportRows(file.rows, currentYear) };
+  }
+  const { students, errors } = importDraft;
   if (errors.length) {
     await window.tahsilatApi.notify({
       type: "error",
@@ -1432,15 +1466,25 @@ async function importStudentExcel() {
     return;
   }
 
+  const duplicateCount = students.filter(student => state.students.some(existing =>
+    existing.name.toLocaleLowerCase("tr-TR") === student.name.toLocaleLowerCase("tr-TR") &&
+    existing.motherPhone === student.motherPhone && existing.fatherPhone === student.fatherPhone
+  )).length;
   const approved = await window.tahsilatApi.confirm({
     title: "Excel içe aktarımı",
     message: `${students.length} öğrenci mevcut listeye eklenecek.`,
-    detail: "Bu işlem mevcut kayıtları silmez. Hatalı veya mükerrer öğrenci varsa yükleme sonrası listeden düzenleyebilirsiniz.",
+    detail: duplicateCount ? `${duplicateCount} satırın adı ve veli telefonu mevcut kayıtlarla aynı. Devam ederseniz ayrı öğrenci olarak eklenir.` : "Öğrenciler ve taksitleri birlikte kaydedilecek.",
     confirmLabel: "İçe aktar",
   });
   if (!approved) return;
 
-  apply(await store.addStudents(students));
+  apply(await store.addStudents(students, { onProgress: (phase, count) => {
+    operationStatus(phase === "saving" ? `${count} öğrenci ve taksitleri kaydediliyor...` : "Kayıtlar kaydedildi, liste güncelleniyor...", true);
+  } }));
+  importDraft = null;
+  operationStatus(`${students.length} öğrenci ve taksitleri kaydedildi.`);
+  state.search = "";
+  els.searchInput.value = "";
   state.studentStatusFilter = "all";
   els.studentStatusFilter.value = "all";
   await normalizeData();
@@ -1585,16 +1629,15 @@ document.querySelector("#exportBtn").addEventListener("click", exportData);
 document.querySelector("#dailyPdfBtn").addEventListener("click", exportDailyPdf);
 document.querySelector("#dailyExcelBtn").addEventListener("click", exportDailyExcel);
 document.querySelector("#excelTemplateBtn").addEventListener("click", downloadStudentExcelTemplate);
-document.querySelector("#excelImportBtn").addEventListener("click", importStudentExcel);
+document.querySelector("#excelImportBtn").addEventListener("click", runAction(importStudentExcel, { write: true }));
 document.querySelector("#backupBtn").addEventListener("click", backupData);
 document.querySelector("#quickBackupBtn").addEventListener("click", backupData);
 document.querySelector("#mockDataBtn").addEventListener("click", loadMockData);
 document.querySelector("#restoreBtn").addEventListener("click", restoreData);
-document.querySelector("#backupFolderLink").addEventListener("click", () => window.tahsilatApi.revealBackups());
-els.studentForm.addEventListener("submit", saveStudent);
-els.paymentForm.addEventListener("submit", savePayment);
-els.bulkPaymentForm.addEventListener("submit", saveBulkPayment);
-els.deleteStudentBtn.addEventListener("click", deleteStudent);
+els.studentForm.addEventListener("submit", runAction(saveStudent, { write: true }));
+els.paymentForm.addEventListener("submit", runAction(savePayment, { write: true }));
+els.bulkPaymentForm.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
+els.deleteStudentBtn.addEventListener("click", runAction(deleteStudent, { write: true }));
 els.searchInput.addEventListener("input", (event) => {
   state.search = event.target.value;
   renderStudents();
@@ -1658,6 +1701,7 @@ document.querySelectorAll(".nav-item").forEach((button) => {
     document.querySelectorAll(".panel").forEach((panel) => panel.classList.add("hidden"));
     document.querySelector(`#${button.dataset.view}View`).classList.remove("hidden");
     state.activeView = button.dataset.view;
+    render();
   });
 });
 
@@ -1722,7 +1766,7 @@ document.addEventListener("keydown", (event) => {
 
 async function refreshFromStore({ force = false } = {}) {
   if (els.gate.hidden === false || els.appShell.hidden) return;
-  if (anyModalOpen() && !force) {
+  if (writeBusy) {
     pendingRemoteRefresh = true;
     return;
   }
@@ -1732,23 +1776,25 @@ async function refreshFromStore({ force = false } = {}) {
   }
 
   refreshInFlight = true;
+  const expected = uiGeneration;
   pendingRemoteRefresh = false;
   try {
-    apply(await store.load());
-    await normalizeData();
-    render();
-    els.backupStatus.textContent = "Canlı DB senkron.";
-  } catch (error) {
-    if (String(error.message || "").includes("Kod ")) {
-      await openGate();
-      return;
+    const result = await store.load({ force });
+    if (expected !== uiGeneration || writeBusy) return;
+    apply(result);
+    if (result.changed) {
+      render();
+      if (els.monthsModal.open) openMonthsModal(els.monthsModal.dataset.studentId);
     }
-    els.backupStatus.textContent = "Canlı DB yenilenemedi. Bağlantıyı kontrol edin.";
+    els.backupStatus.textContent = `Güncel · ${new Date().toLocaleTimeString("tr-TR")}`;
+  } catch (error) {
+    if (expected !== uiGeneration) return;
+    blockScreen(error.gate || { reason: "offline" });
   } finally {
     refreshInFlight = false;
-    if (pendingRemoteRefresh && !anyModalOpen()) {
+    if (pendingRemoteRefresh && !anyModalOpen() && !writeBusy) {
       pendingRemoteRefresh = false;
-      refreshFromStore({ force: true });
+      refreshFromStore();
     }
   }
 }
@@ -1770,6 +1816,8 @@ function startSync() {
 }
 
 window.addEventListener("focus", () => refreshFromStore({ force: true }));
+window.addEventListener("online", () => els.appShell.hidden ? openGate() : refreshFromStore());
+window.addEventListener("offline", () => blockScreen({ reason: "offline" }));
 
 [els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
   dialog.addEventListener("close", () => {
@@ -1784,12 +1832,8 @@ async function startApp() {
     await normalizeData();
     startSync();
   } catch (error) {
-    await window.tahsilatApi.notify({
-      type: "error",
-      title: "Kayıtlar açılamadı",
-      message: "Veriler yüklenirken bir hata oluştu.",
-      detail: error.message,
-    });
+    blockScreen(error.gate || { reason: "offline" });
+    return;
   }
   render();
 }
@@ -1797,12 +1841,33 @@ async function startApp() {
 // Kapi kapandiginda ekrandaki veri de silinir. Aksi halde oturum sonradan
 // engellenirse kayitlar bellekte kalmaya devam ederdi.
 function clearScreen() {
+  clearTimeout(gateRetryTimer);
+  uiGeneration += 1;
   stopSync();
+  store.clearCache();
+  els.appShell.hidden = true;
   state.students = [];
   state.receipts = [];
   state.openMonths = null;
   state.role = null;
-  render();
+  state.search = "";
+  els.searchInput.value = "";
+  importDraft = null;
+  operationStatus("");
+  [els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach(dialog => dialog.close());
+  [els.studentForm, els.paymentForm, els.bulkPaymentForm].forEach(form => form.reset());
+  [els.monthsList, els.installmentEditor, els.paymentSummary, els.bulkPaymentSummary].forEach(node => node.replaceChildren());
+  renderMetrics(); renderStudents(); renderPaymentFilter(); renderInstallments(); renderDailyCollections(); renderReceipts();
+}
+
+function blockScreen(gate) {
+  clearScreen();
+  if (gate.needsLogin) return showGate("login");
+  const blocked = DataStore.resolveGate(gate);
+  els.gateTitle.textContent = blocked.title;
+  els.gateDetail.textContent = blocked.detail;
+  showGate("blocked");
+  if (gate.reason === "offline") gateRetryTimer = setTimeout(openGate, 5000);
 }
 
 function showGate(section) {
@@ -1813,12 +1878,14 @@ function showGate(section) {
 
 // Kapi acilmadan store.load() cagrilmaz: engelli durumda ekranda hicbir veri olmaz.
 async function openGate() {
+  const expected = uiGeneration;
   let session;
   try {
     session = await store.getSession();
   } catch {
     session = { reason: "offline" };
   }
+  if (expected !== uiGeneration) return;
 
   const blocked = DataStore.resolveGate(session);
   if (blocked) {
@@ -1833,6 +1900,7 @@ async function openGate() {
     els.gateTitle.textContent = blocked.title;
     els.gateDetail.textContent = blocked.detail;
     showGate("blocked");
+    if (session.reason === "offline") gateRetryTimer = setTimeout(openGate, 5000);
     return;
   }
 
@@ -1851,13 +1919,13 @@ async function openGate() {
 }
 
 async function logout() {
-  await store.signOut();
   clearScreen();
   els.appShell.hidden = true;
   els.loginPassword.value = "";
   els.loginError.hidden = true;
   showGate("login");
   els.loginEmail.focus();
+  await store.signOut();
 }
 
 els.loginForm.addEventListener("submit", async (event) => {

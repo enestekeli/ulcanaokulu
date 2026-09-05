@@ -245,9 +245,37 @@ const DataStore = (() => {
         autoRefreshToken: true,
         detectSessionInUrl: false,
       },
+      global: {
+        fetch: (input, init) => globalThis.fetch(input, {
+          ...init, signal: init?.signal || AbortSignal.timeout(20000),
+        }),
+      },
     });
 
     let cached = { students: [], receipts: [] };
+    let revision = null;
+    let generation = 0;
+    let queue = Promise.resolve();
+    const pendingRequests = new Map();
+    const activeRequests = new Set();
+
+    function exclusive(action) {
+      const expected = generation;
+      const result = queue.then(() => {
+        if (generation !== expected) throw new Error("Oturum kapandı.");
+        return action();
+      });
+      queue = result.catch(() => {});
+      return result;
+    }
+
+    function clearCache() {
+      generation += 1;
+      revision = null;
+      cached = { students: [], receipts: [] };
+      pendingRequests.clear();
+      activeRequests.forEach(controller => controller.abort());
+    }
 
     function state(extra) {
       return { students: cached.students, receipts: cached.receipts, ...extra };
@@ -268,97 +296,79 @@ const DataStore = (() => {
       );
     }
 
-    function isNetworkError(error) {
-      if (!error) return false;
-      return !error.code || String(error.message || "").toLowerCase().includes("failed to fetch");
-    }
-
     function throwDb(error, fallback = "Veritabanı işlemi başarısız") {
       if (!error) return;
-      if (String(error.code || "") === "42501") throw new Error("Bu işlem için yetkiniz yok veya sistem kapalı.");
-      throw new Error(error.message || fallback);
+      const messages = {
+        "42501": "Bu işlem için yetkiniz yok veya sistem kapalı.",
+        "40001": "Kayıt başka bilgisayarda değişti. Pencereyi kapatıp yeniden açın.",
+        "23503": "Ödeme işlenmiş taksit kaldırılamaz. Mevcut taksit tutarlarını düzenleyin.",
+        "23505": "Bu kayıt zaten mevcut.",
+        "PGRST202": "Veritabanı güncellemesi eksik. CANLI_IYILESTIRME.sql uygulanmalı.",
+      };
+      const out = new Error(messages[error.code] || error.message || fallback);
+      out.code = error.code;
+      throw out;
     }
 
-    async function checkGate(userId) {
-      const { data: control, error: controlError } = await client
-        .from("app_control")
-        .select("db_enabled")
-        .eq("id", 1)
-        .maybeSingle();
-      if (controlError) return { reason: isNetworkError(controlError) ? "offline" : "disabled" };
-      if (!control?.db_enabled) return { reason: "disabled" };
-
-      // userId filtresi olmadan admin birden fazla profil satiri gorur;
-      // maybeSingle() hata firlatir ve yanlis Kod 3 gosterilir.
-      const query = client.from("profiles").select("role, active");
-      const { data: profile, error: profileError } = await (userId ? query.eq("id", userId) : query).maybeSingle();
-      if (profileError) return { reason: isNetworkError(profileError) ? "offline" : "inactive" };
-      if (!profile?.active) return { reason: "inactive" };
-
-      return { ok: true, role: profile.role || "personel" };
-    }
-
-    async function loadRows() {
-      const [studentsRes, installmentsRes, paymentsRes, linesRes] = await Promise.all([
-        client.from("students").select("*").order("name", { ascending: true }),
-        client.from("installments").select("*").order("due_year", { ascending: true }).order("month_index", { ascending: true }),
-        client.from("payments").select("*").order("created_at", { ascending: false }),
-        client.from("payment_lines").select("*"),
-      ]);
-
-      [studentsRes, installmentsRes, paymentsRes, linesRes].forEach((result) => throwDb(result.error));
-
-      cached = db.fromDatabase(
-        {
-          students: studentsRes.data || [],
-          installments: installmentsRes.data || [],
-          payments: paymentsRes.data || [],
-          paymentLines: linesRes.data || [],
-        },
-        api
-      );
-      return state();
-    }
-
-    async function upsertStudentGraph(student) {
-      const studentRow = db.toStudentRow(student);
-      const installmentRows = db.toInstallmentRows(student);
-
-      const { error: studentError } = await client.from("students").upsert(studentRow);
-      throwDb(studentError, "Öğrenci kaydedilemedi");
-
-      if (installmentRows.length) {
-        const { error: installmentError } = await client.from("installments").upsert(installmentRows);
-        throwDb(installmentError, "Taksitler kaydedilemedi");
-      }
-
-      const keepIds = installmentRows.map((item) => item.id);
-      let obsoleteQuery = client.from("installments").delete().eq("student_id", student.id);
-      if (keepIds.length) obsoleteQuery = obsoleteQuery.not("id", "in", `(${keepIds.join(",")})`);
-      const { error: deleteError } = await obsoleteQuery;
-      if (deleteError && String(deleteError.code || "") !== "23503") {
-        throwDb(deleteError, "Eski taksitler temizlenemedi");
+    async function rpc(name, payload, timeout = 20000) {
+      const controller = new AbortController();
+      activeRequests.add(controller);
+      const timer = setTimeout(() => controller.abort(), timeout);
+      try {
+        const response = await client.rpc(name, payload).abortSignal(controller.signal);
+        throwDb(response.error);
+        return response.data;
+      } finally {
+        clearTimeout(timer);
+        activeRequests.delete(controller);
       }
     }
 
-    function subscribeToChanges(callback) {
+    async function checkGate() {
+      return rpc("sync_state", { p_data: false });
+    }
+
+    async function loadRows({ force = false } = {}) {
+      const expected = generation;
+      const gate = await rpc("sync_state", { p_revision: force ? null : revision });
+      if (expected !== generation) throw new Error("Oturum kapandı.");
+      if (gate.reason || gate.needsLogin) {
+        clearCache();
+        const error = new Error(resolveGate(gate)?.detail || "Oturum sona erdi.");
+        error.gate = gate;
+        throw error;
+      }
+      if (gate.rows) {
+        cached = db.fromDatabase(gate.rows, api);
+        revision = gate.revision;
+      }
+      return state({ changed: Boolean(gate.rows), role: gate.role });
+    }
+
+    function subscribeToChanges(callback, onStatus = () => {}) {
       if (typeof client.channel !== "function" || typeof callback !== "function") return () => {};
 
       let timer = null;
+      let stopped = false;
       const schedule = () => {
-        clearTimeout(timer);
-        timer = setTimeout(callback, 350);
+        if (stopped || timer) return;
+        timer = setTimeout(() => { timer = null; callback(); }, 150);
       };
       const tables = ["students", "installments", "payments", "payment_lines", "app_control", "profiles"];
       let channel = client.channel(`ulc-live-sync-${Date.now()}`);
       tables.forEach((table) => {
         channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, schedule);
       });
-      channel.subscribe();
+      channel.subscribe((status) => {
+        if (stopped) return;
+        onStatus(status);
+        if (status === "SUBSCRIBED") schedule();
+      });
 
       return () => {
+        stopped = true;
         clearTimeout(timer);
-        client.removeChannel(channel);
+        Promise.resolve(client.removeChannel(channel)).catch(() => {});
       };
     }
 
@@ -367,72 +377,78 @@ const DataStore = (() => {
       client,
       snapshot,
       subscribeToChanges,
+      clearCache,
 
       async getSession() {
         const { data, error } = await client.auth.getSession();
         if (error) return { reason: "offline" };
         if (!data?.session) return { needsLogin: true };
-        return checkGate(data.session.user.id);
+        return checkGate();
       },
 
       async signIn({ email, password }) {
         const { data, error } = await client.auth.signInWithPassword({ email, password });
         if (error) throw new Error("E-posta veya şifre hatalı.");
-        const gate = await checkGate(data.user.id);
-        if (gate.reason) throw new Error(resolveGate(gate).detail);
+        clearCache();
+        const gate = await checkGate();
+        if (gate.reason) {
+          await client.auth.signOut({ scope: "local" });
+          throw new Error(resolveGate(gate).detail);
+        }
         return gate;
       },
 
       async signOut() {
-        await client.auth.signOut();
-        cached = { students: [], receipts: [] };
+        clearCache();
+        await client.auth.signOut({ scope: "local" });
         return state();
       },
 
-      async load() {
-        const { data, error } = await client.auth.getSession();
-        if (error || !data?.session) throw new Error(resolveGate({ reason: "offline" }).detail);
-        const gate = await checkGate(data.session.user.id);
-        if (gate.reason) throw new Error(resolveGate(gate).detail);
-        return loadRows();
+      load(options) {
+        return exclusive(() => loadRows(options));
       },
 
       async saveStudents(next) {
-        for (const student of next || []) {
-          await upsertStudentGraph(student);
-        }
-        return loadRows();
+        throw new Error("Canlı kayıtlar otomatik olarak yeniden yazılamaz.");
       },
 
       async saveStudent(student) {
-        await upsertStudentGraph(student);
-        return loadRows();
+        return exclusive(async () => {
+          await rpc("save_student_graph", {
+            p_student: db.toStudentRow(student), p_installments: db.toInstallmentRows(student),
+            p_expected_version: student.version ?? null,
+          });
+          return loadRows();
+        });
       },
 
       async removeStudent(id) {
-        const { error } = await client.from("students").update({ archived_at: new Date().toISOString() }).eq("id", id);
-        throwDb(error, "Öğrenci arşivlenemedi");
-        return loadRows();
+        return exclusive(async () => {
+          const { data, error } = await client.from("students").update({ archived_at: new Date().toISOString() }).eq("id", id).select("id");
+          throwDb(error, "Öğrenci arşivlenemedi");
+          if (!data?.length) throw new Error("Kayıt bulunamadı veya yetkiniz yok.");
+          return loadRows();
+        });
       },
 
-      async addStudents(list) {
-        for (const student of list || []) {
-          await upsertStudentGraph(student);
-        }
-        return loadRows();
+      addStudents(list, { onProgress = () => {} } = {}) {
+        return exclusive(async () => {
+          if (!list?.length) return state();
+          const graphs = list.map(student => ({ student: db.toStudentRow(student), installments: db.toInstallmentRows(student) }));
+          const key = JSON.stringify(graphs);
+          const id = pendingRequests.get(key) || api.uid("import");
+          pendingRequests.set(key, id);
+          onProgress("saving", list.length);
+          await rpc("import_students", { p_request_id: id, p_students: graphs }, 90000);
+          onProgress("refreshing", list.length);
+          const next = await loadRows();
+          pendingRequests.delete(key);
+          return next;
+        });
       },
 
       async replaceAll({ students: nextStudents }) {
-        const { error } = await client
-          .from("students")
-          .update({ archived_at: new Date().toISOString() })
-          .is("archived_at", null);
-        throwDb(error, "Mevcut öğrenciler arşivlenemedi");
-
-        for (const student of nextStudents || []) {
-          await upsertStudentGraph(student);
-        }
-        return loadRows();
+        throw new Error("Canlı veritabanına JSON veya test verisi yüklenemez. Geri yükleme DB yedeğinden yapılır.");
       },
 
       async killSwitch() {
@@ -441,18 +457,31 @@ const DataStore = (() => {
       },
 
       async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
-        const loaded = await loadRows();
-        const student = loaded.students.find((item) => item.id === studentId);
-        if (!student) throw new Error("Öğrenci bulunamadı");
-
-        const payload = db.toPaymentPayload(student, { installmentId, amount, method, note }, api);
-        const { data, error } = await client.rpc("record_payment", payload);
-        throwDb(error, "Ödeme kaydedilemedi");
-
-        const paymentId = Array.isArray(data) ? data[0]?.payment_id : data?.payment_id;
-        const next = await loadRows();
-        const receipt = next.receipts.find((item) => item.id === paymentId) || next.receipts[0] || null;
-        return state({ receipt });
+        return exclusive(async () => {
+          const key = JSON.stringify({ studentId, installmentId, amount, method, note });
+          let request = pendingRequests.get(key);
+          if (!request) {
+            const loaded = await loadRows();
+            const student = loaded.students.find((item) => item.id === studentId);
+            if (!student) throw new Error("Öğrenci bulunamadı");
+            request = { id: api.uid("payment"), payload: db.toPaymentPayload(student, { installmentId, amount, method, note }, api) };
+            pendingRequests.set(key, request);
+          }
+          let data;
+          try {
+            data = await rpc("record_payment_once", { p_request_id: request.id, p_payload: request.payload }, 90000);
+          } catch (error) {
+            // Kesin DB reddinde duzeltilebilir; ag hatasinda ayni anahtar korunur.
+            if (/^(22|23|40|42)/.test(error.code || "")) pendingRequests.delete(key);
+            throw error;
+          }
+          const paymentId = Array.isArray(data) ? data[0]?.payment_id : data?.payment_id;
+          const next = await loadRows();
+          const receipt = next.receipts.find((item) => item.id === paymentId);
+          if (!receipt) throw new Error("Ödeme kaydedildi, makbuz henüz alınamadı. Tekrar deneyin.");
+          pendingRequests.delete(key);
+          return state({ receipt });
+        });
       },
     };
   }

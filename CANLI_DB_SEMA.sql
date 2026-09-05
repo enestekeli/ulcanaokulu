@@ -142,7 +142,7 @@ begin
   values (
     new.id,
     coalesce(new.raw_user_meta_data ->> 'full_name', new.email),
-    coalesce(new.raw_user_meta_data ->> 'role', 'personel')
+    'personel'
   )
   on conflict (id) do nothing;
   return new;
@@ -429,7 +429,7 @@ create policy settings_admin_write on public.settings
 -- veriliyor. anon rolune hicbir sey verilmiyor.
 
 revoke all on all tables    in schema public from anon, authenticated;
-revoke all on all functions in schema public from anon, authenticated;
+revoke all on all functions in schema public from public, anon, authenticated;
 revoke all on all sequences in schema public from anon, authenticated;
 
 grant usage on schema public to authenticated;

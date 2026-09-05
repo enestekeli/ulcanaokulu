@@ -1,9 +1,52 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
-const ExcelJS = require("exceljs");
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const { Worker } = require("node:worker_threads");
+const { pathToFileURL } = require("node:url");
 const fs = require("fs/promises");
 const path = require("path");
 
-const AUTO_BACKUP_LIMIT = 14;
+const APP_URL = pathToFileURL(path.join(__dirname, "index.html")).href;
+function newWorkbook() { return new (require("exceljs").Workbook)(); }
+
+function handle(channel, action) {
+  ipcMain.handle(channel, (event, payload) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== APP_URL) {
+      throw new Error("Yetkisiz pencere.");
+    }
+    if (payload && (typeof payload !== "object" || JSON.stringify(payload).length > 10000000)) {
+      throw new Error("Dosya isteği geçersiz veya çok büyük.");
+    }
+    if (payload?.fileName) payload.fileName = path.basename(payload.fileName);
+    return action(event, payload);
+  });
+}
+
+function readExcel(filePath) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, "excel-worker.js"), {
+      workerData: { filePath }, resourceLimits: { maxOldGenerationSizeMb: 256 },
+    });
+    const timer = setTimeout(() => {
+      worker.terminate();
+      reject(new Error("Excel dosyası çok büyük veya bozuk. Daha küçük bir dosya deneyin."));
+    }, 30000);
+    worker.once("message", result => { clearTimeout(timer); worker.terminate(); resolve(result); });
+    worker.once("error", error => { clearTimeout(timer); reject(error); });
+    worker.once("exit", code => { clearTimeout(timer); if (code) reject(new Error("Excel dosyası okunamadı.")); });
+  });
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on("second-instance", () => {
+  const window = BrowserWindow.getAllWindows()[0];
+  if (window) { if (window.isMinimized()) window.restore(); window.focus(); }
+});
+app.on("web-contents-created", (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", event => event.preventDefault());
+  contents.on("will-attach-webview", event => event.preventDefault());
+  contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  contents.session.setPermissionCheckHandler(() => false);
+});
 const studentImportHeaders = [
   "Öğrenci Adı",
   "Anne Adı",
@@ -30,6 +73,8 @@ function createWindow() {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      partition: "ulc-memory",
     },
   });
 
@@ -48,23 +93,6 @@ app.whenReady().then(() => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
-
-function backupDir() {
-  return path.join(app.getPath("userData"), "backups");
-}
-
-function cellText(cell) {
-  const value = cell?.value;
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value.toLocaleDateString("tr-TR");
-  if (typeof value === "object") {
-    if (Array.isArray(value.richText)) return value.richText.map((part) => part.text).join("");
-    if (value.text) return value.text;
-    if (value.result !== undefined) return value.result;
-    if (value.hyperlink && value.text) return value.text;
-  }
-  return value;
-}
 
 function styleStudentTemplate(worksheet) {
   worksheet.views = [{ state: "frozen", ySplit: 4, showGridLines: false }];
@@ -141,7 +169,7 @@ function styleStudentTemplate(worksheet) {
 }
 
 async function createStudentTemplate(filePath) {
-  const workbook = new ExcelJS.Workbook();
+  const workbook = newWorkbook();
   workbook.creator = "Tahsilat Yönetimi";
   workbook.created = new Date();
   workbook.modified = new Date();
@@ -175,7 +203,7 @@ async function createStudentTemplate(filePath) {
 }
 
 async function createDailyCollectionsWorkbook(filePath, report) {
-  const workbook = new ExcelJS.Workbook();
+  const workbook = newWorkbook();
   workbook.creator = "Tahsilat Yönetimi";
   workbook.created = new Date();
   workbook.modified = new Date();
@@ -263,15 +291,7 @@ async function createDailyCollectionsWorkbook(filePath, report) {
   await workbook.xlsx.writeFile(filePath);
 }
 
-function findHeaderRow(worksheet) {
-  for (let rowNumber = 1; rowNumber <= Math.min(worksheet.rowCount, 20); rowNumber += 1) {
-    const values = worksheet.getRow(rowNumber).values.map((value) => String(value || "").trim());
-    if (values.some((value) => value === "Öğrenci Adı" || value === "Ogrenci Adi")) return rowNumber;
-  }
-  return 1;
-}
-
-ipcMain.handle("receipt:save-pdf", async (event, { html, fileName }) => {
+handle("receipt:save-pdf", async (event, { html, fileName }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {
     title: "Makbuzu PDF olarak kaydet",
@@ -285,6 +305,7 @@ ipcMain.handle("receipt:save-pdf", async (event, { html, fileName }) => {
     show: false,
     webPreferences: {
       offscreen: true,
+      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
     },
   });
 
@@ -305,7 +326,7 @@ ipcMain.handle("receipt:save-pdf", async (event, { html, fileName }) => {
   }
 });
 
-ipcMain.handle("daily:save-pdf", async (event, { html, fileName }) => {
+handle("daily:save-pdf", async (event, { html, fileName }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {
     title: "Günlük tahsilatı PDF olarak kaydet",
@@ -319,6 +340,7 @@ ipcMain.handle("daily:save-pdf", async (event, { html, fileName }) => {
     show: false,
     webPreferences: {
       offscreen: true,
+      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
     },
   });
 
@@ -339,7 +361,7 @@ ipcMain.handle("daily:save-pdf", async (event, { html, fileName }) => {
   }
 });
 
-ipcMain.handle("daily:save-excel", async (event, report) => {
+handle("daily:save-excel", async (event, report) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {
     title: "Günlük tahsilatı Excel olarak kaydet",
@@ -357,7 +379,7 @@ ipcMain.handle("daily:save-excel", async (event, report) => {
   }
 });
 
-ipcMain.handle("file:save", async (event, { content, fileName, title, filters }) => {
+handle("file:save", async (event, { content, fileName, title, filters }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {
     title,
@@ -375,7 +397,7 @@ ipcMain.handle("file:save", async (event, { content, fileName, title, filters })
   }
 });
 
-ipcMain.handle("file:open", async (event, { title, filters }) => {
+handle("file:open", async (event, { title, filters }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showOpenDialog(parent, {
     title,
@@ -393,7 +415,7 @@ ipcMain.handle("file:open", async (event, { title, filters }) => {
   }
 });
 
-ipcMain.handle("excel:save-student-template", async (event) => {
+handle("excel:save-student-template", async (event) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {
     title: "Öğrenci kayıt Excel şablonunu kaydet",
@@ -411,7 +433,7 @@ ipcMain.handle("excel:save-student-template", async (event) => {
   }
 });
 
-ipcMain.handle("excel:open-students", async (event) => {
+handle("excel:open-students", async (event) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showOpenDialog(parent, {
     title: "Dolu öğrenci Excel dosyasını seç",
@@ -422,67 +444,17 @@ ipcMain.handle("excel:open-students", async (event) => {
   if (result.canceled || !result.filePaths.length) return { canceled: true };
 
   try {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(result.filePaths[0]);
-    const worksheet = workbook.getWorksheet("Öğrenci Kayıt") || workbook.worksheets[0];
-    if (!worksheet) throw new Error("Excel dosyasında okunabilir sayfa bulunamadı.");
-
-    const headerRowNumber = findHeaderRow(worksheet);
-    const headerRow = worksheet.getRow(headerRowNumber);
-    const headers = [];
-    headerRow.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
-      headers[columnNumber] = String(cellText(cell) || "").trim();
-    });
-
-    const rows = [];
-    worksheet.eachRow((row, rowNumber) => {
-      if (rowNumber <= headerRowNumber) return;
-      const record = { __rowNumber: rowNumber };
-      let hasValue = false;
-      headers.forEach((header, columnNumber) => {
-        if (!header) return;
-        const value = cellText(row.getCell(columnNumber));
-        if (String(value ?? "").trim() !== "") hasValue = true;
-        record[header] = value;
-      });
-      if (hasValue) rows.push(record);
-    });
-
-    return { canceled: false, filePath: result.filePaths[0], rows };
+    const filePath = result.filePaths[0];
+    const stat = await fs.stat(filePath);
+    if (stat.size > 20 * 1024 * 1024) throw new Error("Excel dosyası 20 MB'den küçük olmalı.");
+    const parsed = await readExcel(filePath);
+    return { canceled: false, filePath, ...parsed };
   } catch (error) {
     return { canceled: false, error: error.message };
   }
 });
 
-// Her veri değişikliğinde sessiz anlık yedek: localStorage silinse bile
-// kayıtlar userData/backups altında kalır.
-ipcMain.handle("backup:auto", async (event, { content }) => {
-  const dir = backupDir();
-  try {
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, "son-yedek.json"), content, "utf8");
-
-    const stamp = new Date().toISOString().slice(0, 10);
-    await fs.writeFile(path.join(dir, `yedek-${stamp}.json`), content, "utf8");
-
-    const daily = (await fs.readdir(dir)).filter((name) => name.startsWith("yedek-")).sort();
-    for (const stale of daily.slice(0, Math.max(daily.length - AUTO_BACKUP_LIMIT, 0))) {
-      await fs.unlink(path.join(dir, stale));
-    }
-    return { ok: true, dir };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-});
-
-ipcMain.handle("backup:reveal", async () => {
-  const dir = backupDir();
-  await fs.mkdir(dir, { recursive: true });
-  await shell.openPath(dir);
-  return { dir };
-});
-
-ipcMain.handle("app:confirm", async (event, { title, message, detail, confirmLabel, danger }) => {
+handle("app:confirm", async (event, { title, message, detail, confirmLabel, danger }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showMessageBox(parent, {
     type: danger ? "warning" : "question",
@@ -497,7 +469,7 @@ ipcMain.handle("app:confirm", async (event, { title, message, detail, confirmLab
   return result.response === 0;
 });
 
-ipcMain.handle("app:notify", async (event, { type, title, message, detail }) => {
+handle("app:notify", async (event, { type, title, message, detail }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   await dialog.showMessageBox(parent, {
     type: type || "info",

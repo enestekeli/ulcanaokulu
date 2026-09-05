@@ -96,6 +96,7 @@ const DataMapper = (() => {
       .map((row) => ({
         id: row.id,
         name: row.name || "",
+        version: row.version == null ? null : String(row.version),
         motherName: row.mother_name || "",
         motherPhone: row.mother_phone || "",
         fatherName: row.father_name || "",

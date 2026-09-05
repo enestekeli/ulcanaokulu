@@ -1,4 +1,7 @@
 node_modules/
+.codex-tmp/
+.env
+.env.*
 dist/
 outputs/
 exe/

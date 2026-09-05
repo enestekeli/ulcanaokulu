@@ -1,0 +1,97 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { PGlite } = require('@electric-sql/pglite');
+const core = require('../../app-core');
+const mapper = require('../../data-mapper');
+
+async function main() {
+  const db = new PGlite();
+  const file = name => fs.readFileSync(path.join(__dirname, '../..', name), 'utf8');
+  const exec = sql => db.exec(sql);
+  const q = async (sql, args = []) => (await db.query(sql,args)).rows;
+  const rpc = async (name,args) => (await q(`select public.${name}(${args.map((_,i)=>`$${i+1}`).join(',')}) as result`,args))[0].result;
+  const admin = randomUUID(), staff = randomUUID(), other = randomUUID();
+  const asUser = async id => { await exec('reset role'); await q("select set_config('request.jwt.claim.sub',$1,false)",[id]); await exec('set role authenticated'); };
+  function graph(index) {
+    const student = { id: randomUUID(), name: `QA ${index}`, totalFee:12000, stationeryFee:1000, startMonth:8,
+      installments:[...core.buildInstallments(12000,8,12,2026),core.buildStationeryInstallment(1000,8,2026)] };
+    return { student: mapper.toStudentRow(student), installments: mapper.toInstallmentRows(student) };
+  }
+  try {
+    await exec(file('tests/db/00-supabase-stub.sql'));
+    await exec('create publication supabase_realtime');
+    await exec(file('CANLI_DB_SEMA.sql'));
+    await exec(file('OKUL_MIGRASYONU.sql'));
+    await exec(file('CANLI_IYILESTIRME.sql'));
+    await exec(file('CANLI_IYILESTIRME.sql'));
+    console.log('PASS migration is repeatable');
+    for (const id of [admin,staff,other]) await q("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,'{\"role\":\"admin\",\"school_id\":2}')",[id,`${id}@test.invalid`]);
+    assert.equal((await q('select role from public.profiles where id=$1',[admin]))[0].role,'personel');
+    await q("update public.profiles set role='admin',school_id=1 where id=$1",[admin]);
+    await q('update public.profiles set school_id=1 where id=$1',[staff]);
+    await q("update public.profiles set role='admin',school_id=2 where id=$1",[other]);
+    console.log('PASS user metadata cannot grant admin');
+    await asUser(admin);
+    const graphs = Array.from({length:101},(_,i)=>graph(i));
+    const requestId = randomUUID();
+    const started = performance.now();
+    assert.equal((await rpc('import_students',[requestId,JSON.stringify(graphs)])).count,101);
+    console.log(`PASS atomic import 101 students / 1313 installments (${Math.round(performance.now()-started)} ms)`);
+    await rpc('import_students',[requestId,JSON.stringify(graphs)]);
+    let snapshot = await rpc('sync_state',[]);
+    assert.equal(snapshot.rows.students.length,101);
+    assert.equal(snapshot.rows.installments.length,1313);
+    assert.equal((await rpc('sync_state',[snapshot.revision])).rows,undefined);
+    console.log('PASS import retry is idempotent; >1000 rows complete; unchanged sync is small');
+    const invalid = [graph('valid'),graph('bad')];
+    invalid[1].student.total_fee = -1;
+    await assert.rejects(()=>rpc('import_students',[randomUUID(),JSON.stringify(invalid)]));
+    assert.equal((await rpc('sync_state',[])).rows.students.length,101);
+    console.log('PASS invalid import rolls back every row');
+    let student = mapper.fromDatabase(snapshot.rows,core).students[0];
+    const payload = mapper.toPaymentPayload(student,{installmentId:student.installments[0].id,amount:2000,method:'Nakit'},core);
+    const paymentKey = randomUUID();
+    const paid = await rpc('record_payment_once',[paymentKey,JSON.stringify(payload)]);
+    assert.equal((await rpc('record_payment_once',[paymentKey,JSON.stringify(payload)])).payment_id,paid.payment_id);
+    snapshot = await rpc('sync_state',[snapshot.revision]);
+    assert.equal(snapshot.rows.payments.length,1);
+    await assert.rejects(()=>rpc('save_student_graph',[JSON.stringify(mapper.toStudentRow(student)),JSON.stringify(mapper.toInstallmentRows(student)),student.version]),/baska bilgisayarda/);
+    console.log('PASS payment retry creates one receipt and stale editor is rejected');
+    student = mapper.fromDatabase(snapshot.rows,core).students.find(s=>s.id===student.id);
+    student.name = 'Edited';
+    await rpc('save_student_graph',[JSON.stringify(mapper.toStudentRow(student)),JSON.stringify(mapper.toInstallmentRows(student)),student.version]);
+    const forged = mapper.toPaymentPayload(student,{installmentId:student.installments[0].id,amount:100,method:'Nakit'},core);
+    forged.p_rebalance = student.installments.map(i=>({installment_id:i.id,amount:i.amount+1000}));
+    await assert.rejects(()=>rpc('record_payment_once',[randomUUID(),JSON.stringify(forged)]),/toplami/);
+    console.log('PASS atomic edit and server-side fee validation');
+    await asUser(staff);
+    await assert.rejects(()=>rpc('import_students',[randomUUID(),JSON.stringify([graph('staff')])]));
+    await assert.rejects(()=>q("update public.profiles set role='admin' where id=$1",[staff]));
+    assert.equal((await rpc('sync_state',[])).rows.students.length,101);
+    console.log('PASS personnel can read but cannot import or grant roles');
+    await asUser(other);
+    assert.equal((await rpc('sync_state',[])).rows.students.length,0);
+    await assert.rejects(()=>rpc('void_payment',[paid.payment_id,'wrong school']));
+    await assert.rejects(()=>rpc('record_payment_once',[randomUUID(),JSON.stringify(payload)]));
+    assert.equal((await q('select * from public.profiles')).length,1);
+    console.log('PASS cross-school read, payment, void and profile access blocked');
+    await asUser(admin);
+    await q('update public.app_control set db_enabled=false where id=1');
+    assert.equal((await rpc('sync_state',[])).reason,'disabled');
+    const reopened = await q('update public.app_control set db_enabled=true where id=1 returning id');
+    assert.equal(reopened.length,0);
+    await assert.rejects(()=>rpc('import_students',[randomUUID(),JSON.stringify([graph('kill')])]));
+    await exec('reset role');
+    await exec('update public.app_control set db_enabled=true where id=1');
+    await asUser(admin);
+    assert.equal((await rpc('sync_state',[])).ok,true);
+    await exec('reset role; set role anon');
+    await assert.rejects(()=>rpc('next_receipt_number',[]));
+    await assert.rejects(()=>rpc('sync_state',[]));
+    await assert.rejects(()=>q('select * from public.students'));
+    console.log('PASS kill requires DB re-enable; anonymous access denied');
+  } finally { await db.close(); }
+}
+main().catch(error=>{ console.error(error); process.exitCode=1; });

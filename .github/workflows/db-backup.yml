@@ -47,11 +47,11 @@ jobs:
           set -euo pipefail
           STAMP="$(date -u +%Y-%m-%d)"
           echo "STAMP=$STAMP" >> "$GITHUB_ENV"
-          # --no-owner/--no-privileges: baska bir Supabase projesine de geri yuklenebilsin.
+          # ACL'ler de yedeklenir; restore sonrasi yetkiler kaybolmasin.
           # auth.users bilerek disarida: parola ozetleri depoya girmesin, kullanicilar elle acilir.
           "$PG_BIN/pg_dump" "$DB_URL" \
-            --clean --if-exists --no-owner --no-privileges \
-            --schema=public \
+            --clean --if-exists --no-owner \
+            --schema=public --schema=app_private \
             -f "backups/db-$STAMP.sql"
           ls -lh "backups/db-$STAMP.sql"
 

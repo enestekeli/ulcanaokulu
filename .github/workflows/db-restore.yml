@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/safety
-          "$PG_BIN/pg_dump" "$DB_URL" --clean --if-exists --no-owner --no-privileges --schema=public \
+          "$PG_BIN/pg_dump" "$DB_URL" --clean --if-exists --no-owner --schema=public --schema=app_private \
             -f "/tmp/safety/geri-yukleme-oncesi-$(date -u +%Y%m%d-%H%M%S).sql"
           ls -lh /tmp/safety
 
@@ -97,7 +97,8 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          "$PG_BIN/psql" "$DB_URL" --set ON_ERROR_STOP=on -f "backups/$RESTORE_FILE"
+          "$PG_BIN/psql" "$DB_URL" --single-transaction --set ON_ERROR_STOP=on -f "backups/$RESTORE_FILE"
+          "$PG_BIN/psql" "$DB_URL" --set ON_ERROR_STOP=on -f CANLI_IYILESTIRME.sql
 
       - name: Ozet
         run: |

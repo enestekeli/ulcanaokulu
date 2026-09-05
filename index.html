@@ -2,6 +2,7 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://gzghsqpycxybxqblmaly.supabase.co wss://gzghsqpycxybxqblmaly.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tahsilat Yönetimi</title>
     <link rel="stylesheet" href="styles.css" />
@@ -102,16 +103,19 @@
                 <button type="button" id="excelTemplateBtn">Boş Excel şablonu indir</button>
                 <button type="button" id="excelImportBtn">Dolu Excel yükle</button>
                 <button type="button" id="backupBtn">JSON dışa aktar</button>
-                <button type="button" id="mockDataBtn">Mock veri yükle</button>
-                <button type="button" id="restoreBtn">JSON'dan yükle</button>
+                <button type="button" id="mockDataBtn" hidden>Mock veri yükle</button>
+                <button type="button" id="restoreBtn" hidden>JSON'dan yükle</button>
                 <hr />
-                <button type="button" id="backupFolderLink">Yerel yedek klasörü</button>
+                <button type="button" id="backupFolderLink" hidden>Yerel yedek klasörü</button>
               </div>
             </details>
             <button class="ghost-button" type="button" id="openBulkPaymentModal">Toplu ödeme</button>
             <button class="primary-button" type="button" id="openStudentModal">Öğrenci ekle</button>
           </div>
         </header>
+        <div id="operationStatus" class="operation-status" role="status" aria-live="polite" hidden>
+          <progress aria-label="İşlem sürüyor"></progress><span></span>
+        </div>
 
         <section class="summary" aria-label="Özet">
           <div class="summary-figures">

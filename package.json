@@ -1,6 +1,6 @@
 {
   "name": "ulc-tahsilat",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Tahsilat ve taksit takip uygulaması",
   "main": "main.js",
   "author": "UL",
@@ -8,14 +8,16 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node tests/core.test.js && node tests/store.test.js && node tests/mapper.test.js",
+    "test": "node tests/core.test.js && node tests/store.test.js && node tests/mapper.test.js && node --test tests/supabase-store.test.js tests/excel-worker.test.js",
     "build": "electron-builder --win nsis portable",
     "build:portable": "electron-builder --win portable",
     "build:installer": "electron-builder --win nsis",
-    "test:db": "bash tests/db/run.sh"
+    "test:db": "bash tests/db/run.sh",
+    "test:db:embedded": "node tests/db/improvements.cjs"
   },
   "devDependencies": {
-    "electron": "^38.1.0",
+    "@electric-sql/pglite": "0.3.10",
+    "electron": "44.2.0",
     "electron-builder": "^26.0.12"
   },
   "build": {
@@ -30,6 +32,7 @@
       "data-mapper.js",
       "supabase-config.js",
       "main.js",
+      "excel-worker.js",
       "preload.js",
       "package.json",
       "build/icon.png"
@@ -67,7 +70,12 @@
     }
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.115.0",
-    "exceljs": "^4.4.0"
+    "@supabase/supabase-js": "2.115.0",
+    "exceljs": "4.4.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    }
   }
 }
