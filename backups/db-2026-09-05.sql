@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 4VmsDyfDf5rJ5R2YefeuljyB6B7sfrQOdJfP09D9oPepMUF3dSyWqlZArq9M7a7
+\restrict U968WIxE48grw1FOz3QaO73fc2kHEi2UZWxGcoOX81rndHAfzwap7PfGHDcFFsX
 
 -- Dumped from database version 17.6
 -- Dumped by pg_dump version 17.11 (Ubuntu 17.11-1.pgdg24.04+2)
@@ -25,7 +25,6 @@ DROP POLICY IF EXISTS settings_read ON public.settings;
 DROP POLICY IF EXISTS settings_admin_write ON public.settings;
 DROP POLICY IF EXISTS schools_read ON public.schools;
 DROP POLICY IF EXISTS profiles_self_read ON public.profiles;
-DROP POLICY IF EXISTS profiles_admin_write ON public.profiles;
 DROP POLICY IF EXISTS profiles_admin_read ON public.profiles;
 DROP POLICY IF EXISTS payments_read ON public.payments;
 DROP POLICY IF EXISTS payment_lines_read ON public.payment_lines;
@@ -47,10 +46,21 @@ ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS paymen
 ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS payment_lines_installment_id_fkey;
 ALTER TABLE IF EXISTS ONLY public.installments DROP CONSTRAINT IF EXISTS installments_student_id_fkey;
 ALTER TABLE IF EXISTS ONLY public.app_control DROP CONSTRAINT IF EXISTS app_control_updated_by_fkey;
+DROP TRIGGER IF EXISTS trg_version_student ON public.students;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.students;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.settings;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.profiles;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.payments;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.payment_lines;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.installments;
+DROP TRIGGER IF EXISTS trg_sync_revision ON public.app_control;
 DROP TRIGGER IF EXISTS trg_students_touch ON public.students;
+DROP TRIGGER IF EXISTS trg_student_version ON public.payments;
+DROP TRIGGER IF EXISTS trg_student_version ON public.installments;
 DROP TRIGGER IF EXISTS trg_student_school ON public.students;
 DROP TRIGGER IF EXISTS trg_profiles_touch ON public.profiles;
 DROP TRIGGER IF EXISTS trg_installments_touch ON public.installments;
+DROP INDEX IF EXISTS public.idx_students_school;
 DROP INDEX IF EXISTS public.idx_students_active;
 DROP INDEX IF EXISTS public.idx_payments_student;
 DROP INDEX IF EXISTS public.idx_payments_paid_on;
@@ -68,6 +78,8 @@ ALTER TABLE IF EXISTS ONLY public.payments DROP CONSTRAINT IF EXISTS payments_pk
 ALTER TABLE IF EXISTS ONLY public.payment_lines DROP CONSTRAINT IF EXISTS payment_lines_pkey;
 ALTER TABLE IF EXISTS ONLY public.installments DROP CONSTRAINT IF EXISTS installments_pkey;
 ALTER TABLE IF EXISTS ONLY public.app_control DROP CONSTRAINT IF EXISTS app_control_pkey;
+ALTER TABLE IF EXISTS ONLY app_private.sync_revision DROP CONSTRAINT IF EXISTS sync_revision_pkey;
+ALTER TABLE IF EXISTS ONLY app_private.requests DROP CONSTRAINT IF EXISTS requests_pkey;
 ALTER TABLE IF EXISTS public.schools ALTER COLUMN id DROP DEFAULT;
 DROP TABLE IF EXISTS public.students;
 DROP TABLE IF EXISTS public.settings;
@@ -81,19 +93,38 @@ DROP TABLE IF EXISTS public.payments;
 DROP TABLE IF EXISTS public.payment_lines;
 DROP TABLE IF EXISTS public.installments;
 DROP TABLE IF EXISTS public.app_control;
+DROP TABLE IF EXISTS app_private.sync_revision;
+DROP TABLE IF EXISTS app_private.requests;
 DROP FUNCTION IF EXISTS public.void_payment(p_payment_id uuid, p_reason text);
+DROP FUNCTION IF EXISTS public.validate_student_plan(p_id uuid);
 DROP FUNCTION IF EXISTS public.touch_updated_at();
+DROP FUNCTION IF EXISTS public.sync_version();
+DROP FUNCTION IF EXISTS public.sync_state(p_revision text, p_data boolean);
 DROP FUNCTION IF EXISTS public.set_student_school();
+DROP FUNCTION IF EXISTS public.save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint);
 DROP FUNCTION IF EXISTS public.rls_auto_enable();
+DROP FUNCTION IF EXISTS public.record_payment_once(p_request_id uuid, p_payload jsonb);
 DROP FUNCTION IF EXISTS public.record_payment(p_student_id uuid, p_method text, p_note text, p_lines jsonb, p_rebalance jsonb, p_paid_on date);
 DROP FUNCTION IF EXISTS public.next_receipt_number();
 DROP FUNCTION IF EXISTS public.is_admin();
+DROP FUNCTION IF EXISTS public.import_students(p_request_id uuid, p_students jsonb);
 DROP FUNCTION IF EXISTS public.handle_new_user();
 DROP FUNCTION IF EXISTS public.current_school_id();
 DROP FUNCTION IF EXISTS public.current_role_name();
 DROP FUNCTION IF EXISTS public.can_use();
 DROP FUNCTION IF EXISTS public.app_enabled();
+DROP FUNCTION IF EXISTS app_private.version_student();
+DROP FUNCTION IF EXISTS app_private.bump_student();
+DROP FUNCTION IF EXISTS app_private.bump_revision();
 DROP SCHEMA IF EXISTS public;
+DROP SCHEMA IF EXISTS app_private;
+--
+-- Name: app_private; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA app_private;
+
+
 --
 -- Name: public; Type: SCHEMA; Schema: -; Owner: -
 --
@@ -106,6 +137,53 @@ CREATE SCHEMA public;
 --
 
 COMMENT ON SCHEMA public IS 'standard public schema';
+
+
+--
+-- Name: bump_revision(); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.bump_revision() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+begin
+  update app_private.sync_revision set version = version + 1 where id = 1;
+  return null;
+end $$;
+
+
+--
+-- Name: bump_student(); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.bump_student() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+begin
+  if TG_OP <> 'INSERT' then
+    update public.students set version = version + 1 where id = old.student_id;
+  end if;
+  if TG_OP = 'INSERT' or (TG_OP = 'UPDATE' and new.student_id <> old.student_id) then
+    update public.students set version = version + 1 where id = new.student_id;
+  end if;
+  return null;
+end $$;
+
+
+--
+-- Name: version_student(); Type: FUNCTION; Schema: app_private; Owner: -
+--
+
+CREATE FUNCTION app_private.version_student() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO ''
+    AS $$
+begin
+  new.version := old.version + 1;
+  return new;
+end $$;
 
 
 --
@@ -164,17 +242,64 @@ $$;
 
 CREATE FUNCTION public.handle_new_user() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO ''
     AS $$
 begin
+  -- Rol ve okul atamasi yalnizca DB yoneticisinden gelir.
   insert into public.profiles (id, full_name, role)
-  values (
-    new.id,
-    coalesce(new.raw_user_meta_data ->> 'full_name', new.email),
-    coalesce(new.raw_user_meta_data ->> 'role', 'personel')
-  )
+  values (new.id, coalesce(new.raw_user_meta_data ->> 'full_name', new.email), 'personel')
   on conflict (id) do nothing;
   return new;
+end $$;
+
+
+--
+-- Name: import_students(uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.import_students(p_request_id uuid, p_students jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare v_request app_private.requests; n integer; v_school smallint;
+begin
+  if auth.uid() is null or not public.is_admin() then raise exception 'Admin yetkisi gerekir' using errcode='42501'; end if;
+  v_school := public.current_school_id();
+  if v_school is null then raise exception 'Okul tanimli degil' using errcode='42501'; end if;
+  if jsonb_typeof(p_students) <> 'array' or jsonb_array_length(p_students) not between 1 and 2000 then
+    raise exception 'Tek dosyada 1-2000 ogrenci olmali';
+  end if;
+  if exists(select 1 from jsonb_array_elements(p_students) g where
+    jsonb_typeof(g->'student') is distinct from 'object' or
+    jsonb_typeof(g->'installments') is distinct from 'array') then
+    raise exception 'Gecersiz Excel verisi';
+  end if;
+  insert into app_private.requests(id,user_id,kind,payload)
+    values(p_request_id,auth.uid(),'import',p_students) on conflict do nothing;
+  select * into v_request from app_private.requests where id=p_request_id for update;
+  if v_request.user_id<>auth.uid() or v_request.kind<>'import' or v_request.payload<>p_students then
+    raise exception 'Islem anahtari uyusmuyor' using errcode='42501';
+  end if;
+  if v_request.result is not null then return v_request.result; end if;
+  -- Iki toplu INSERT: ogrenci basina ag turu yok, hata olursa tamami rollback.
+  insert into public.students(id,name,mother_name,mother_phone,father_name,father_phone,total_fee,stationery_fee,start_month,school_id,created_by)
+  select (s->>'id')::uuid,s->>'name',coalesce(s->>'mother_name',''),coalesce(s->>'mother_phone',''),
+    coalesce(s->>'father_name',''),coalesce(s->>'father_phone',''),(s->>'total_fee')::integer,
+    (s->>'stationery_fee')::integer,(s->>'start_month')::smallint,v_school,auth.uid()
+  from jsonb_array_elements(p_students) g cross join lateral (select g->'student' as s) q;
+  insert into public.installments(id,student_id,month_index,due_year,amount,type)
+  select (i->>'id')::uuid,(g->'student'->>'id')::uuid,(i->>'month_index')::smallint,
+    (i->>'due_year')::smallint,(i->>'amount')::integer,i->>'type'
+  from jsonb_array_elements(p_students) g cross join lateral jsonb_array_elements(g->'installments') i;
+  if exists(select 1 from jsonb_array_elements(p_students) g
+    where jsonb_array_length(g->'installments') not between 1 and 13
+      or (select coalesce(sum((i->>'amount')::integer) filter(where i->>'type'='tuition'),0) from jsonb_array_elements(g->'installments') i) <> (g->'student'->>'total_fee')::integer
+      or (select coalesce(sum((i->>'amount')::integer) filter(where i->>'type'='stationery'),0) from jsonb_array_elements(g->'installments') i) <> (g->'student'->>'stationery_fee')::integer) then
+    raise exception 'Excel taksit toplamlari gecersiz' using errcode='23514';
+  end if;
+  n := jsonb_array_length(p_students);
+  update app_private.requests set result=jsonb_build_object('count',n) where id=p_request_id;
+  return jsonb_build_object('count',n);
 end $$;
 
 
@@ -196,27 +321,14 @@ $$;
 
 CREATE FUNCTION public.next_receipt_number() RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO ''
     AS $$
-declare
-  v_year      smallint := extract(year from current_date)::smallint;
-  v_school_id smallint;
-  v_no        integer;
+declare y smallint := extract(year from current_date); s smallint := public.current_school_id(); n integer;
 begin
-  select school_id into v_school_id
-  from public.profiles where id = auth.uid();
-
-  if v_school_id is null then
-    raise exception 'Kullanicinin okulu tanimli degil';
-  end if;
-
-  insert into public.receipt_counters (year, school_id, last_no)
-  values (v_year, v_school_id, 1)
-  on conflict (year, school_id) do update
-    set last_no = receipt_counters.last_no + 1
-  returning last_no into v_no;
-
-  return 'MKB-' || v_year || '-' || lpad(v_no::text, 4, '0');
+  if auth.uid() is null or not public.can_use() or s is null then raise exception 'Yetkisiz' using errcode='42501'; end if;
+  insert into public.receipt_counters(year,school_id,last_no) values(y,s,1)
+  on conflict(year,school_id) do update set last_no=public.receipt_counters.last_no+1 returning last_no into n;
+  return 'MKB-'||y||'-O'||s||'-'||lpad(n::text,4,'0');
 end $$;
 
 
@@ -306,6 +418,32 @@ end $$;
 
 
 --
+-- Name: record_payment_once(uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_payment_once(p_request_id uuid, p_payload jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare r app_private.requests; v_result jsonb; v_id uuid := (p_payload->>'p_student_id')::uuid;
+begin
+  if auth.uid() is null or not public.can_use() then raise exception 'Yetkisiz' using errcode='42501'; end if;
+  if not exists(select 1 from public.students where id=v_id and school_id=public.current_school_id() and archived_at is null) then
+    raise exception 'Ogrenciye erisim yok' using errcode='42501';
+  end if;
+  insert into app_private.requests(id,user_id,kind,payload) values(p_request_id,auth.uid(),'payment',p_payload) on conflict do nothing;
+  select * into r from app_private.requests where id=p_request_id for update;
+  if r.user_id<>auth.uid() or r.kind<>'payment' or r.payload<>p_payload then raise exception 'Islem anahtari uyusmuyor' using errcode='42501'; end if;
+  if r.result is not null then return r.result; end if;
+  select to_jsonb(p) into v_result from public.record_payment(v_id,p_payload->>'p_method',p_payload->>'p_note',
+    p_payload->'p_lines',coalesce(p_payload->'p_rebalance','[]'::jsonb),coalesce((p_payload->>'p_paid_on')::date,current_date)) p;
+  perform public.validate_student_plan(v_id);
+  update app_private.requests set result=v_result where id=p_request_id;
+  return v_result;
+end $$;
+
+
+--
 -- Name: rls_auto_enable(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -339,6 +477,51 @@ $$;
 
 
 --
+-- Name: save_student_graph(jsonb, jsonb, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint DEFAULT NULL::bigint) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO ''
+    AS $$
+declare s public.students; v_id uuid := (p_student->>'id')::uuid; v_existing public.students;
+begin
+  if not public.is_admin() then raise exception 'Admin yetkisi gerekir' using errcode='42501'; end if;
+  select * into s from jsonb_populate_record(null::public.students,p_student);
+  if jsonb_typeof(p_installments) <> 'array' or jsonb_array_length(p_installments) not between 1 and 13 then
+    raise exception 'Gecersiz taksit plani';
+  end if;
+  select * into v_existing from public.students where id=v_id for update;
+  if found then
+    if v_existing.archived_at is not null or p_expected_version is distinct from v_existing.version then
+      raise exception 'Kayit baska bilgisayarda degisti. Kapatip yeniden acin.' using errcode='40001';
+    end if;
+    update public.students set name=s.name,mother_name=s.mother_name,mother_phone=s.mother_phone,
+      father_name=s.father_name,father_phone=s.father_phone,total_fee=s.total_fee,
+      stationery_fee=s.stationery_fee,start_month=s.start_month,version=version+1,updated_by=auth.uid()
+    where id=v_id;
+  else
+    if p_expected_version is not null then raise exception 'Kayit bulunamadi'; end if;
+    insert into public.students (id,name,mother_name,mother_phone,father_name,father_phone,total_fee,stationery_fee,start_month,created_by)
+    values(v_id,s.name,s.mother_name,s.mother_phone,s.father_name,s.father_phone,s.total_fee,s.stationery_fee,s.start_month,auth.uid());
+  end if;
+  if exists(select 1 from jsonb_to_recordset(p_installments) as x(id uuid,student_id uuid)
+    left join public.installments i on i.id=x.id
+    where x.student_id is distinct from v_id or (i.id is not null and i.student_id<>v_id)) then
+    raise exception 'Taksit baska ogrenciye ait' using errcode='42501';
+  end if;
+  insert into public.installments(id,student_id,month_index,due_year,amount,type)
+  select id,student_id,month_index,due_year,amount,type from jsonb_to_recordset(p_installments)
+    as x(id uuid,student_id uuid,month_index smallint,due_year smallint,amount integer,type text)
+  on conflict (id) do update set month_index=excluded.month_index,due_year=excluded.due_year,amount=excluded.amount,type=excluded.type;
+  -- Odeme bagli eski taksit varsa FK hatasi tum islemi geri alir.
+  delete from public.installments where student_id=v_id
+    and id not in (select (x->>'id')::uuid from jsonb_array_elements(p_installments) x);
+  perform public.validate_student_plan(v_id);
+end $$;
+
+
+--
 -- Name: set_student_school(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -359,6 +542,47 @@ end $$;
 
 
 --
+-- Name: sync_state(text, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_state(p_revision text DEFAULT NULL::text, p_data boolean DEFAULT true) RETURNS jsonb
+    LANGUAGE plpgsql STABLE
+    SET search_path TO ''
+    AS $$
+declare v_profile public.profiles; v_revision text; v_result jsonb;
+begin
+  if auth.uid() is null then return jsonb_build_object('needsLogin',true); end if;
+  if not public.app_enabled() then return jsonb_build_object('reason','disabled'); end if;
+  select * into v_profile from public.profiles where id = auth.uid();
+  if not coalesce(v_profile.active,false) or v_profile.school_id is null then
+    return jsonb_build_object('reason','inactive');
+  end if;
+  v_revision := auth.uid()::text || ':' || public.sync_version();
+  v_result := jsonb_build_object('ok',true,'role',v_profile.role,'revision',v_revision);
+  if not p_data or p_revision = v_revision then return v_result; end if;
+  return v_result || jsonb_build_object('rows', jsonb_build_object(
+    'students', coalesce((select jsonb_agg(s order by s.name,s.id) from public.students s),'[]'::jsonb),
+    'installments', coalesce((select jsonb_agg(i order by i.id) from public.installments i),'[]'::jsonb),
+    'payments', coalesce((select jsonb_agg(p order by p.created_at desc,p.id) from public.payments p),'[]'::jsonb),
+    'paymentLines', coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l),'[]'::jsonb)
+  ));
+end $$;
+
+
+--
+-- Name: sync_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_version() RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+  select case when auth.uid() is not null then version::text end
+  from app_private.sync_revision where id = 1
+$$;
+
+
+--
 -- Name: touch_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -372,31 +596,78 @@ end $$;
 
 
 --
+-- Name: validate_student_plan(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.validate_student_plan(p_id uuid) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO ''
+    AS $$
+declare s public.students; t bigint; k bigint;
+begin
+  if not public.can_use() then raise exception 'Yetkisiz' using errcode='42501'; end if;
+  select * into s from public.students where id=p_id;
+  if not found then raise exception 'Ogrenci bulunamadi' using errcode='42501'; end if;
+  select coalesce(sum(amount) filter(where type='tuition'),0),
+         coalesce(sum(amount) filter(where type='stationery'),0) into t,k
+  from public.installments where student_id=p_id;
+  if t <> s.total_fee or k <> s.stationery_fee then
+    raise exception 'Taksit toplami egitim/kirtasiye ucretiyle uyusmuyor' using errcode='23514';
+  end if;
+  if exists(select 1 from public.installment_state where student_id=p_id and paid_amount>amount) then
+    raise exception 'Taksit tutari odenmis tutardan dusuk olamaz' using errcode='23514';
+  end if;
+end $$;
+
+
+--
 -- Name: void_payment(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.void_payment(p_payment_id uuid, p_reason text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO ''
     AS $$
+declare v_student uuid;
 begin
-  if not public.is_admin() then
-    raise exception 'Odeme iptali icin admin yetkisi gerekir' using errcode = '42501';
-  end if;
-
-  update public.payments
-     set voided_at = now(), voided_by = auth.uid(), void_reason = coalesce(p_reason, '')
-   where id = p_payment_id and voided_at is null;
-
-  if not found then
-    raise exception 'Odeme bulunamadi veya zaten iptal edilmis';
-  end if;
+  if auth.uid() is null or not public.is_admin() then raise exception 'Yetkisiz' using errcode='42501'; end if;
+  select s.id into v_student from public.students s join public.payments p on p.student_id=s.id
+    where p.id=p_payment_id and s.school_id=public.current_school_id() for update of s;
+  if v_student is null then raise exception 'Odeme bulunamadi' using errcode='42501'; end if;
+  update public.payments set voided_at=now(),voided_by=auth.uid(),void_reason=coalesce(p_reason,'')
+    where id=p_payment_id and voided_at is null;
+  if not found then raise exception 'Odeme zaten iptal edilmis'; end if;
 end $$;
 
 
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: requests; Type: TABLE; Schema: app_private; Owner: -
+--
+
+CREATE TABLE app_private.requests (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    kind text NOT NULL,
+    payload jsonb NOT NULL,
+    result jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: sync_revision; Type: TABLE; Schema: app_private; Owner: -
+--
+
+CREATE TABLE app_private.sync_revision (
+    id integer NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT sync_revision_id_check CHECK ((id = 1))
+);
+
 
 --
 -- Name: app_control; Type: TABLE; Schema: public; Owner: -
@@ -589,6 +860,7 @@ CREATE TABLE public.students (
     created_by uuid,
     updated_by uuid,
     school_id smallint,
+    version bigint DEFAULT 0 NOT NULL,
     CONSTRAINT students_name_check CHECK ((length(btrim(name)) > 0)),
     CONSTRAINT students_start_month_check CHECK (((start_month >= 0) AND (start_month <= 11))),
     CONSTRAINT students_stationery_fee_check CHECK ((stationery_fee >= 0)),
@@ -604,11 +876,28 @@ ALTER TABLE ONLY public.schools ALTER COLUMN id SET DEFAULT nextval('public.scho
 
 
 --
+-- Data for Name: requests; Type: TABLE DATA; Schema: app_private; Owner: -
+--
+
+COPY app_private.requests (id, user_id, kind, payload, result, created_at) FROM stdin;
+\.
+
+
+--
+-- Data for Name: sync_revision; Type: TABLE DATA; Schema: app_private; Owner: -
+--
+
+COPY app_private.sync_revision (id, version) FROM stdin;
+1	3
+\.
+
+
+--
 -- Data for Name: app_control; Type: TABLE DATA; Schema: public; Owner: -
 --
 
 COPY public.app_control (id, db_enabled, message, updated_at, updated_by) FROM stdin;
-1	f	sync-test-1788554236455	2026-09-04 17:08:22.629199+00	\N
+1	t		2026-09-05 01:10:37.82035+00	\N
 \.
 
 
@@ -1614,93 +1903,93 @@ COPY public.settings (key, value, updated_at, updated_by) FROM stdin;
 -- Data for Name: students; Type: TABLE DATA; Schema: public; Owner: -
 --
 
-COPY public.students (id, name, mother_name, mother_phone, father_name, father_phone, total_fee, stationery_fee, start_month, archived_at, created_at, updated_at, created_by, updated_by, school_id) FROM stdin;
-6634b65e-1e0e-4dfb-a5a2-bf872e04619b	Enes Tekeli	Ferhan	05326203982	İbrahim	05324173982	20000	250000	9	2026-09-04 15:54:30.784+00	2026-09-04 15:53:13.608159+00	2026-09-04 15:54:31.858329+00	\N	\N	2
-e46c5b83-eb14-4515-91c0-5d18e054a0b3	Enes	ferhan	05324173982	İbrahim	05324179666	20000	25000	9	2026-09-04 17:30:45.078+00	2026-09-04 16:57:37.908934+00	2026-09-04 17:30:46.171416+00	\N	\N	2
-88d33a87-485c-4478-8baf-36d36cd2eba5	AHMET TUNA ALKAN					97900	23000	8	2026-09-04 17:43:39.738+00	2026-09-04 17:37:48.970755+00	2026-09-04 17:43:40.772065+00	\N	\N	2
-b5aab5f6-a7d3-48cf-9dc5-aeeb9e7d2e48	AHMET HİLMİ AKÇA					68880	16100	8	\N	2026-09-04 17:38:05.660287+00	2026-09-04 17:39:02.494975+00	\N	\N	2
-94e211f8-a3de-4212-9a5b-28c49efa70ee	ALİ ASLAN ÇELİK					210000	23000	8	2026-09-04 17:43:47.788+00	2026-09-04 17:37:57.466199+00	2026-09-04 17:43:48.826753+00	\N	\N	2
-9c7bd627-1ea8-4f5c-84dd-b4727cc6542a	MEHMET ALİ USLUER					68880	16100	8	\N	2026-09-04 17:37:59.732719+00	2026-09-04 17:40:06.101182+00	\N	\N	2
-4b0ae07c-fbb0-4c2f-8935-e5b470625aa7	ALİ ASLAN ÇELİK					210000	23000	8	\N	2026-09-04 17:37:34.427894+00	2026-09-04 17:39:07.132911+00	\N	\N	2
-4d796185-e24d-49df-8542-ae0dd4b5be3d	ALİ BARAN ÇUBUKÇU					230000	23000	8	2026-09-04 17:43:54.695+00	2026-09-04 17:38:08.846641+00	2026-09-04 17:43:55.677995+00	\N	\N	2
-3145e5b1-e8aa-4a90-8c50-0497d77c5240	ALİ BARAN ÇUBUKÇU					230000	23000	8	\N	2026-09-04 17:37:45.184214+00	2026-09-04 17:39:09.359702+00	\N	\N	2
-66d0aa41-9500-417d-a687-112f28724706	ALİ HAMZA GÜNEY					210000	23000	8	\N	2026-09-04 17:37:22.144267+00	2026-09-04 17:39:11.715712+00	\N	\N	2
-077249db-e348-4116-98b2-95f106ca5714	ALİ HAMZA GÜNEY					210000	23000	8	\N	2026-09-04 17:37:46.303561+00	2026-09-04 17:39:12.844502+00	\N	\N	2
-eca14bfd-cfda-455d-9b2d-d663a18bc4ff	ALİHAN KARADAYI					68880	16100	8	\N	2026-09-04 17:38:06.794449+00	2026-09-04 17:39:14.471854+00	\N	\N	2
-892d355c-8e96-48a6-a07b-41ae8d8d8991	AMİNE ZEHRA ATMACA					68880	16100	8	\N	2026-09-04 17:37:49.790796+00	2026-09-04 17:39:15.726249+00	\N	\N	2
-b0f5b645-a7aa-491f-a5d2-8747f62d16a6	AMİNE ZEHRA ATMACA					68880	16100	8	\N	2026-09-04 17:37:25.718852+00	2026-09-04 17:39:16.825972+00	\N	\N	2
-f353d66c-ff94-4c4a-a24b-d2dd50eeb165	TUNAHAN ÜNAL					68880	16100	8	2026-09-04 17:41:09.62+00	2026-09-04 17:38:02.084787+00	2026-09-04 17:41:10.608244+00	\N	\N	2
-64f005d1-2733-493e-ac45-096a92e4ce99	ARYA YILDIZ					210000	23000	8	\N	2026-09-04 17:37:44.170742+00	2026-09-04 17:39:19.191215+00	\N	\N	2
-9e6c7b72-866a-4112-aa81-d46c33c924af	AYLA UYUMAZ					220000	23000	8	\N	2026-09-04 17:38:07.909117+00	2026-09-04 17:39:20.221689+00	\N	\N	2
-6de624ee-13ce-4017-9974-d10eeddbe0c9	AYŞE FERİDE ÇİMENDAĞ					158000	23000	8	\N	2026-09-04 17:37:45.186539+00	2026-09-04 17:39:22.985109+00	\N	\N	2
-39abbb00-9c1f-47f2-acfd-b503ad5485e0	AYŞE FERİHA İNCE					68880	16100	8	\N	2026-09-04 17:37:50.094567+00	2026-09-04 17:39:24.098394+00	\N	\N	2
-139186b1-c3cf-447e-bd3f-da13bb385d24	AYŞE MİHRA GENÇ					160000	23000	8	\N	2026-09-04 17:37:42.520562+00	2026-09-04 17:39:26.503688+00	\N	\N	2
-357f9e5e-181f-4b06-95db-252eb581ae04	AYŞE MİHRA GENÇ					160000	23000	8	\N	2026-09-04 17:38:05.68241+00	2026-09-04 17:39:27.607974+00	\N	\N	2
-d11e2247-fdc4-493c-910f-b526aeaf09b5	AYŞE REYHAN GENÇ					200000	23000	8	\N	2026-09-04 17:37:44.162209+00	2026-09-04 17:39:28.712526+00	\N	\N	2
-c98275ac-5c79-424b-a79b-d5e1d6eca1e2	AYŞE REYHAN GENÇ					200000	23000	8	\N	2026-09-04 17:38:07.233933+00	2026-09-04 17:39:29.936581+00	\N	\N	2
-cbffbb02-9eaa-4147-a228-e48b67c87c3d	AYŞE SARE BUĞUR					97900	23000	8	\N	2026-09-04 17:37:51.121603+00	2026-09-04 17:39:32.399021+00	\N	\N	2
-7e511a67-c816-48cd-a50e-c14e4fa8251d	BEREN SADEK					200000	23000	8	\N	2026-09-04 17:38:08.947964+00	2026-09-04 17:39:33.534284+00	\N	\N	2
-7a5e4817-975f-486c-8ef7-682154e664c9	BERİL SARE ŞİMŞEK					190000	23000	8	\N	2026-09-04 17:38:09.906553+00	2026-09-04 17:39:34.747941+00	\N	\N	2
-22b5edc3-541d-4dbe-abe9-c1610045307a	DEFNE MELEK KOCA					200000	23000	8	\N	2026-09-04 17:37:53.376078+00	2026-09-04 17:39:37.105852+00	\N	\N	2
-b5968ce5-f397-4d8b-b17b-74cdee83d837	DİLA DEĞİŞİCİ					200000	23000	8	\N	2026-09-04 17:37:54.398068+00	2026-09-04 17:39:39.463089+00	\N	\N	2
-c30dad44-5385-47a0-a91f-c2bbea984257	DURMUŞ ASAF GÖKTÜRK					225000	23000	8	\N	2026-09-04 17:37:32.180405+00	2026-09-04 17:39:41.706863+00	\N	\N	2
-ddab46bf-4161-466a-9798-bf18ba05eabb	DURMUŞ ASAF GÖKTÜRK					225000	23000	8	\N	2026-09-04 17:37:55.195149+00	2026-09-04 17:39:42.738928+00	\N	\N	2
-e8ed4e76-d11d-48ed-b23d-69fa4e1f1031	EDİZ GÜNDÜZ					195000	23000	8	\N	2026-09-04 17:38:04.534199+00	2026-09-04 17:39:44.401093+00	\N	\N	2
-7fdf808b-82aa-4449-97de-bb0a35ea4bfe	ELİF BÜŞRA DURAK					200000	23000	8	\N	2026-09-04 17:37:58.589711+00	2026-09-04 17:39:45.60245+00	\N	\N	2
-51d06f92-b878-41b8-91fb-6e645c42aae9	ELİF BÜŞRA DURAK					200000	23000	8	\N	2026-09-04 17:37:35.465931+00	2026-09-04 17:39:47.354726+00	\N	\N	2
-5adf38c8-7552-4578-b228-7a2e07b03c3e	FARUK TUNA KAVAK					104800	23000	8	\N	2026-09-04 17:37:23.260741+00	2026-09-04 17:39:48.364023+00	\N	\N	2
-003a81d5-bd31-4912-9da9-ab566a1e9719	FARUK TUNA KAVAK					104800	23000	8	\N	2026-09-04 17:37:47.436212+00	2026-09-04 17:39:49.492265+00	\N	\N	2
-6f17f66d-e63e-48d8-97ef-5ff88fa376f5	FATMA EFNAN KİZİROĞLU					225000	23000	8	\N	2026-09-04 17:37:41.383562+00	2026-09-04 17:39:50.617269+00	\N	\N	2
-7e35cbb5-286d-474d-b178-c5dcb0aaa690	FATMA EFNAN KİZİROĞLU					225000	23000	8	\N	2026-09-04 17:38:04.532039+00	2026-09-04 17:39:51.649847+00	\N	\N	2
-ab10bbdd-890e-44c0-abfe-86f9534c46bf	FEYZA BERA EFE					165000	23000	8	\N	2026-09-04 17:37:24.486769+00	2026-09-04 17:39:52.77697+00	\N	\N	2
-0feb7ce3-e4fb-4918-aa82-adb3bef35ce3	FEYZA BERA EFE					165000	23000	8	\N	2026-09-04 17:37:48.56268+00	2026-09-04 17:39:53.901883+00	\N	\N	2
-abb1a416-0c28-4a8e-a9af-b17c031d3629	İLKE LİYA ADIGÜZEL					210000	23000	8	\N	2026-09-04 17:37:46.874948+00	2026-09-04 17:39:56.246377+00	\N	\N	2
-c5386f4e-6c75-482e-9a05-9499092c0731	İLKE LİYA ADIGÜZEL					210000	23000	8	\N	2026-09-04 17:38:09.892425+00	2026-09-04 17:39:57.483341+00	\N	\N	2
-9fa7e1aa-4f68-4f9e-9ab2-63e00ba5cf67	İPEK ÖZYÜREK					210000	23000	8	\N	2026-09-04 17:37:56.239932+00	2026-09-04 17:39:58.7174+00	\N	\N	2
-5b80a4aa-0051-4eb7-810f-90454a0d3f93	İPEK ÖZYÜREK					210000	23000	8	\N	2026-09-04 17:37:33.301468+00	2026-09-04 17:39:59.743972+00	\N	\N	2
-f9757803-cf60-4b40-9251-eae885b4c80f	KARAN ALİ BARUT					200000	23000	8	\N	2026-09-04 17:38:03.313026+00	2026-09-04 17:40:00.984739+00	\N	\N	2
-11464874-f02c-49e7-83a1-d32b9d1d6c48	KEREM ÇETİNHAN					210000	23000	8	\N	2026-09-04 17:37:55.989897+00	2026-09-04 17:40:03.266951+00	\N	\N	2
-9baa20c6-4f65-49d3-9e46-8f19d6334329	ADEN KORK					188640	23000	8	\N	2026-09-04 17:37:43.104755+00	2026-09-04 17:40:05.515332+00	\N	\N	2
-fda0d310-9183-4c6c-904d-ff5bba6793fc	MEHMET ALİ USLUER					68880	16100	8	\N	2026-09-04 17:37:36.678767+00	2026-09-04 17:40:07.317547+00	\N	\N	2
-c68b7ea1-24d2-430a-8f12-f5fce33a36fc	MEHMET SELİM ÖZDEMİR					210000	23000	8	\N	2026-09-04 17:37:50.806446+00	2026-09-04 17:40:08.541867+00	\N	\N	2
-833fd3bc-5969-487b-bab2-1083d85a635e	MEHMET SELİM ÖZDEMİR					210000	23000	8	\N	2026-09-04 17:37:26.949546+00	2026-09-04 17:40:09.67135+00	\N	\N	2
-904e4741-f119-43d7-af69-fb660cbef2da	ÖMER SEFA ŞENGÜL					190000	23000	8	\N	2026-09-04 17:37:57.502136+00	2026-09-04 17:40:12.957051+00	\N	\N	2
-b3f1dc6f-f85a-45d8-bd2b-8750276118e0	ÖMER YILDIZ					68880	16100	8	\N	2026-09-04 17:37:51.844207+00	2026-09-04 17:40:15.202767+00	\N	\N	2
-c7d9ce0b-2f29-4985-a597-ee8f7708c5ad	ÖMER YILDIZ					68880	16100	8	\N	2026-09-04 17:37:28.179396+00	2026-09-04 17:40:16.223379+00	\N	\N	2
-922db9a0-e7c9-45c9-99c9-d8d260b35463	SARE KARAKAŞ					68880	16100	8	\N	2026-09-04 17:37:58.598616+00	2026-09-04 17:40:19.517782+00	\N	\N	2
-bb4f55f0-80eb-4155-8e9e-9c8e3378cbe3	SELİM TALHA ÖZMEN					210000	23000	8	\N	2026-09-04 17:37:59.73002+00	2026-09-04 17:40:20.733553+00	\N	\N	2
-49ff4553-e25d-415d-8dd9-4543f8fba045	AHMET EYMEN ARSLAN					200000	23000	8	2026-09-04 17:43:24.781+00	2026-09-04 17:37:47.946129+00	2026-09-04 17:43:25.748485+00	\N	\N	2
-546dcb16-c912-4af7-8a16-1538e66f5ec4	SÜLEYMAN FEHMİ BALCI					68880	16100	8	\N	2026-09-04 17:38:00.957182+00	2026-09-04 17:40:23.528404+00	\N	\N	2
-0497efd0-0b65-43dd-b1f4-68adc74f0e0b	SÜLEYMAN FEHMİ BALCI					68880	16100	8	2026-09-04 17:41:23.037+00	2026-09-04 17:37:37.805542+00	2026-09-04 17:41:24.015756+00	\N	\N	2
-0dbc0f2c-37eb-4116-8d4e-ea165bc337dd	TALHA ENES YILMAZ					68880	16100	8	\N	2026-09-04 17:37:29.736721+00	2026-09-04 17:40:26.049391+00	\N	\N	2
-eedb292f-fafc-443d-9206-ba5ff1fb9600	TUNAHAN ÜNAL					68880	16100	8	\N	2026-09-04 17:37:39.034825+00	2026-09-04 17:40:27.178466+00	\N	\N	2
-3e07bf2e-3802-4f8a-83ce-bc022c18da32	URAS HAMZA YILDIZ					210000	23000	8	\N	2026-09-04 17:38:00.950463+00	2026-09-04 17:40:29.349919+00	\N	\N	2
-8603d6ee-0683-47bf-8d9f-227c38914369	ZEYNEP AKÇA ŞİMŞEK					210000	23000	8	2026-09-04 17:40:22.873+00	2026-09-04 17:37:54.085887+00	2026-09-04 17:40:32.731162+00	\N	\N	2
-60614cac-4e0e-4901-9b0c-fc9669fc1367	YAHYA BURAK ALÇİÇEK					210000	23000	8	\N	2026-09-04 17:38:03.310762+00	2026-09-04 17:40:31.699584+00	\N	\N	2
-d8ae4d82-c71a-4ec1-bdb2-82239ba3ce22	YAHYA BURAK ALÇİÇEK					210000	23000	8	2026-09-04 17:40:31.023+00	2026-09-04 17:37:40.17716+00	2026-09-04 17:40:31.988897+00	\N	\N	2
-87c4c0c7-c177-4185-853d-c50eb808b8a2	ZEYNEP AKÇA ŞİMŞEK					210000	23000	8	\N	2026-09-04 17:37:30.946345+00	2026-09-04 17:40:33.731967+00	\N	\N	2
-888bafa8-04ef-4fe1-bd35-1641e3617464	ZEYNEP YILMAZ					210000	23000	8	\N	2026-09-04 17:38:02.076872+00	2026-09-04 17:40:34.868428+00	\N	\N	2
-ba4c3a61-63b7-4ce3-8569-347cf7bf3f47	ARYA YILDIZ					210000	23000	8	2026-09-04 17:40:56.664+00	2026-09-04 17:37:19.794907+00	2026-09-04 17:40:57.63948+00	\N	\N	2
-acffe226-c8c6-4479-8995-805625673b97	DEFNE CİHAN					180000	23000	8	\N	2026-09-04 17:38:10.995771+00	2026-09-04 17:39:35.875239+00	\N	\N	2
-8be32c92-92cd-487e-9075-e7190b0c15ef	OSMAN FEZA KAYA					210000	23000	8	\N	2026-09-04 17:38:13.267578+00	2026-09-04 17:40:17.454965+00	\N	\N	2
-949be70b-9eb9-433f-a57f-5183e064b10b	AYŞE FERİHA İNCE					68880	16100	8	\N	2026-09-04 17:38:13.263751+00	2026-09-04 17:39:25.328096+00	\N	\N	2
-a40fb66b-a8a3-49e9-a760-7cc73bf6dcc9	DEFNE MELEK KOCA					200000	23000	8	\N	2026-09-04 17:38:16.737422+00	2026-09-04 17:39:38.337032+00	\N	\N	2
-b03bceea-2579-43a0-9c08-3a92a6a464b4	AHMET EYMEN ARSLAN					200000	23000	8	\N	2026-09-04 17:38:10.996364+00	2026-09-04 17:40:07.856168+00	\N	\N	2
-ac4eee62-80f4-44eb-be84-5ab0866bb9d9	MERYEM BEDİA TUNCER					68880	16100	8	\N	2026-09-04 17:38:15.589046+00	2026-09-04 17:40:11.936005+00	\N	\N	2
-c737ac9f-9b0e-4d94-9120-cd782dbe6840	SARE KARAKAŞ					68880	16100	8	\N	2026-09-04 17:38:21.330451+00	2026-09-04 17:40:18.478236+00	\N	\N	2
-d94575ea-bb76-4d22-aedd-947b0bdc2ee0	DİLA DEĞİŞİCİ					200000	23000	8	\N	2026-09-04 17:38:17.845859+00	2026-09-04 17:39:40.595256+00	\N	\N	2
-3dd8b9e3-2ece-49f6-b479-6e57d05d45cc	GÜLDEHAN KUL					68880	16100	8	\N	2026-09-04 17:38:12.11763+00	2026-09-04 17:39:55.21707+00	\N	\N	2
-53436d14-e337-463e-af78-280914b287f5	MAYSA SÖNMEZ					210000	23000	8	\N	2026-09-04 17:38:14.463741+00	2026-09-04 17:40:04.8997+00	\N	\N	2
-3b7b7040-8851-4651-9b39-bb41f8af71de	ÖMER SEFA ŞENGÜL					190000	23000	8	\N	2026-09-04 17:38:20.196726+00	2026-09-04 17:40:14.078533+00	\N	\N	2
-e85e7f7f-1def-4285-8988-fbf8bf7f5146	AHMET TUNA ALKAN					97900	23000	8	\N	2026-09-04 17:38:12.129348+00	2026-09-04 17:39:05.570998+00	\N	\N	2
-de9602d9-e0b5-4b3f-a7aa-90cfefa5eb4f	AYŞE FERİDE ÇİMENDAĞ					158000	23000	8	\N	2026-09-04 17:37:21.01022+00	2026-09-04 17:39:21.761879+00	\N	\N	2
-4ff328f0-d7c0-4e05-86a4-e693291f4441	AYŞE SARE BUĞUR					97900	23000	8	\N	2026-09-04 17:38:14.468095+00	2026-09-04 17:39:31.172906+00	\N	\N	2
-1a349b89-d1d3-49e5-9abe-4df1bb4e84a6	aaaaa					120000	0	9	2026-09-04 17:39:37.812+00	2026-09-04 17:39:09.468453+00	2026-09-04 17:39:38.771565+00	\N	\N	2
-4e6e62aa-2a80-404e-b569-03a44e186fea	aaaaa					120000	0	9	2026-09-04 17:39:44.371+00	2026-09-04 17:39:11.396729+00	2026-09-04 17:39:45.329504+00	\N	\N	2
-96e8ef9f-2d53-43d6-8c4c-1f7e3d028eb0	KEREM ÇETİNHAN					210000	23000	8	\N	2026-09-04 17:38:19.076214+00	2026-09-04 17:40:02.124644+00	\N	\N	2
-44bc66ea-43a9-4d4b-8384-109afdd6bc77	MERYEM BEDİA TUNCER					68880	16100	8	\N	2026-09-04 17:37:52.240349+00	2026-09-04 17:40:10.79674+00	\N	\N	2
-9c434588-21de-41af-9407-9f4633482805	TALHA ENES YILMAZ					68880	16100	8	2026-09-04 17:41:16.604+00	2026-09-04 17:37:52.960786+00	2026-09-04 17:41:17.576185+00	\N	\N	2
-8cf4a0a4-035c-4431-815d-0d361ac3cd92	ADEN KORK					188640	23000	8	2026-09-04 17:43:08.194+00	2026-09-04 17:37:18.537945+00	2026-09-04 17:43:09.429635+00	\N	\N	2
+COPY public.students (id, name, mother_name, mother_phone, father_name, father_phone, total_fee, stationery_fee, start_month, archived_at, created_at, updated_at, created_by, updated_by, school_id, version) FROM stdin;
+6634b65e-1e0e-4dfb-a5a2-bf872e04619b	Enes Tekeli	Ferhan	05326203982	İbrahim	05324173982	20000	250000	9	2026-09-04 15:54:30.784+00	2026-09-04 15:53:13.608159+00	2026-09-04 15:54:31.858329+00	\N	\N	2	0
+e46c5b83-eb14-4515-91c0-5d18e054a0b3	Enes	ferhan	05324173982	İbrahim	05324179666	20000	25000	9	2026-09-04 17:30:45.078+00	2026-09-04 16:57:37.908934+00	2026-09-04 17:30:46.171416+00	\N	\N	2	0
+88d33a87-485c-4478-8baf-36d36cd2eba5	AHMET TUNA ALKAN					97900	23000	8	2026-09-04 17:43:39.738+00	2026-09-04 17:37:48.970755+00	2026-09-04 17:43:40.772065+00	\N	\N	2	0
+b5aab5f6-a7d3-48cf-9dc5-aeeb9e7d2e48	AHMET HİLMİ AKÇA					68880	16100	8	\N	2026-09-04 17:38:05.660287+00	2026-09-04 17:39:02.494975+00	\N	\N	2	0
+94e211f8-a3de-4212-9a5b-28c49efa70ee	ALİ ASLAN ÇELİK					210000	23000	8	2026-09-04 17:43:47.788+00	2026-09-04 17:37:57.466199+00	2026-09-04 17:43:48.826753+00	\N	\N	2	0
+9c7bd627-1ea8-4f5c-84dd-b4727cc6542a	MEHMET ALİ USLUER					68880	16100	8	\N	2026-09-04 17:37:59.732719+00	2026-09-04 17:40:06.101182+00	\N	\N	2	0
+4b0ae07c-fbb0-4c2f-8935-e5b470625aa7	ALİ ASLAN ÇELİK					210000	23000	8	\N	2026-09-04 17:37:34.427894+00	2026-09-04 17:39:07.132911+00	\N	\N	2	0
+4d796185-e24d-49df-8542-ae0dd4b5be3d	ALİ BARAN ÇUBUKÇU					230000	23000	8	2026-09-04 17:43:54.695+00	2026-09-04 17:38:08.846641+00	2026-09-04 17:43:55.677995+00	\N	\N	2	0
+3145e5b1-e8aa-4a90-8c50-0497d77c5240	ALİ BARAN ÇUBUKÇU					230000	23000	8	\N	2026-09-04 17:37:45.184214+00	2026-09-04 17:39:09.359702+00	\N	\N	2	0
+66d0aa41-9500-417d-a687-112f28724706	ALİ HAMZA GÜNEY					210000	23000	8	\N	2026-09-04 17:37:22.144267+00	2026-09-04 17:39:11.715712+00	\N	\N	2	0
+077249db-e348-4116-98b2-95f106ca5714	ALİ HAMZA GÜNEY					210000	23000	8	\N	2026-09-04 17:37:46.303561+00	2026-09-04 17:39:12.844502+00	\N	\N	2	0
+eca14bfd-cfda-455d-9b2d-d663a18bc4ff	ALİHAN KARADAYI					68880	16100	8	\N	2026-09-04 17:38:06.794449+00	2026-09-04 17:39:14.471854+00	\N	\N	2	0
+892d355c-8e96-48a6-a07b-41ae8d8d8991	AMİNE ZEHRA ATMACA					68880	16100	8	\N	2026-09-04 17:37:49.790796+00	2026-09-04 17:39:15.726249+00	\N	\N	2	0
+b0f5b645-a7aa-491f-a5d2-8747f62d16a6	AMİNE ZEHRA ATMACA					68880	16100	8	\N	2026-09-04 17:37:25.718852+00	2026-09-04 17:39:16.825972+00	\N	\N	2	0
+f353d66c-ff94-4c4a-a24b-d2dd50eeb165	TUNAHAN ÜNAL					68880	16100	8	2026-09-04 17:41:09.62+00	2026-09-04 17:38:02.084787+00	2026-09-04 17:41:10.608244+00	\N	\N	2	0
+64f005d1-2733-493e-ac45-096a92e4ce99	ARYA YILDIZ					210000	23000	8	\N	2026-09-04 17:37:44.170742+00	2026-09-04 17:39:19.191215+00	\N	\N	2	0
+9e6c7b72-866a-4112-aa81-d46c33c924af	AYLA UYUMAZ					220000	23000	8	\N	2026-09-04 17:38:07.909117+00	2026-09-04 17:39:20.221689+00	\N	\N	2	0
+6de624ee-13ce-4017-9974-d10eeddbe0c9	AYŞE FERİDE ÇİMENDAĞ					158000	23000	8	\N	2026-09-04 17:37:45.186539+00	2026-09-04 17:39:22.985109+00	\N	\N	2	0
+39abbb00-9c1f-47f2-acfd-b503ad5485e0	AYŞE FERİHA İNCE					68880	16100	8	\N	2026-09-04 17:37:50.094567+00	2026-09-04 17:39:24.098394+00	\N	\N	2	0
+139186b1-c3cf-447e-bd3f-da13bb385d24	AYŞE MİHRA GENÇ					160000	23000	8	\N	2026-09-04 17:37:42.520562+00	2026-09-04 17:39:26.503688+00	\N	\N	2	0
+357f9e5e-181f-4b06-95db-252eb581ae04	AYŞE MİHRA GENÇ					160000	23000	8	\N	2026-09-04 17:38:05.68241+00	2026-09-04 17:39:27.607974+00	\N	\N	2	0
+d11e2247-fdc4-493c-910f-b526aeaf09b5	AYŞE REYHAN GENÇ					200000	23000	8	\N	2026-09-04 17:37:44.162209+00	2026-09-04 17:39:28.712526+00	\N	\N	2	0
+c98275ac-5c79-424b-a79b-d5e1d6eca1e2	AYŞE REYHAN GENÇ					200000	23000	8	\N	2026-09-04 17:38:07.233933+00	2026-09-04 17:39:29.936581+00	\N	\N	2	0
+cbffbb02-9eaa-4147-a228-e48b67c87c3d	AYŞE SARE BUĞUR					97900	23000	8	\N	2026-09-04 17:37:51.121603+00	2026-09-04 17:39:32.399021+00	\N	\N	2	0
+7e511a67-c816-48cd-a50e-c14e4fa8251d	BEREN SADEK					200000	23000	8	\N	2026-09-04 17:38:08.947964+00	2026-09-04 17:39:33.534284+00	\N	\N	2	0
+7a5e4817-975f-486c-8ef7-682154e664c9	BERİL SARE ŞİMŞEK					190000	23000	8	\N	2026-09-04 17:38:09.906553+00	2026-09-04 17:39:34.747941+00	\N	\N	2	0
+22b5edc3-541d-4dbe-abe9-c1610045307a	DEFNE MELEK KOCA					200000	23000	8	\N	2026-09-04 17:37:53.376078+00	2026-09-04 17:39:37.105852+00	\N	\N	2	0
+b5968ce5-f397-4d8b-b17b-74cdee83d837	DİLA DEĞİŞİCİ					200000	23000	8	\N	2026-09-04 17:37:54.398068+00	2026-09-04 17:39:39.463089+00	\N	\N	2	0
+c30dad44-5385-47a0-a91f-c2bbea984257	DURMUŞ ASAF GÖKTÜRK					225000	23000	8	\N	2026-09-04 17:37:32.180405+00	2026-09-04 17:39:41.706863+00	\N	\N	2	0
+ddab46bf-4161-466a-9798-bf18ba05eabb	DURMUŞ ASAF GÖKTÜRK					225000	23000	8	\N	2026-09-04 17:37:55.195149+00	2026-09-04 17:39:42.738928+00	\N	\N	2	0
+e8ed4e76-d11d-48ed-b23d-69fa4e1f1031	EDİZ GÜNDÜZ					195000	23000	8	\N	2026-09-04 17:38:04.534199+00	2026-09-04 17:39:44.401093+00	\N	\N	2	0
+7fdf808b-82aa-4449-97de-bb0a35ea4bfe	ELİF BÜŞRA DURAK					200000	23000	8	\N	2026-09-04 17:37:58.589711+00	2026-09-04 17:39:45.60245+00	\N	\N	2	0
+51d06f92-b878-41b8-91fb-6e645c42aae9	ELİF BÜŞRA DURAK					200000	23000	8	\N	2026-09-04 17:37:35.465931+00	2026-09-04 17:39:47.354726+00	\N	\N	2	0
+5adf38c8-7552-4578-b228-7a2e07b03c3e	FARUK TUNA KAVAK					104800	23000	8	\N	2026-09-04 17:37:23.260741+00	2026-09-04 17:39:48.364023+00	\N	\N	2	0
+003a81d5-bd31-4912-9da9-ab566a1e9719	FARUK TUNA KAVAK					104800	23000	8	\N	2026-09-04 17:37:47.436212+00	2026-09-04 17:39:49.492265+00	\N	\N	2	0
+6f17f66d-e63e-48d8-97ef-5ff88fa376f5	FATMA EFNAN KİZİROĞLU					225000	23000	8	\N	2026-09-04 17:37:41.383562+00	2026-09-04 17:39:50.617269+00	\N	\N	2	0
+7e35cbb5-286d-474d-b178-c5dcb0aaa690	FATMA EFNAN KİZİROĞLU					225000	23000	8	\N	2026-09-04 17:38:04.532039+00	2026-09-04 17:39:51.649847+00	\N	\N	2	0
+ab10bbdd-890e-44c0-abfe-86f9534c46bf	FEYZA BERA EFE					165000	23000	8	\N	2026-09-04 17:37:24.486769+00	2026-09-04 17:39:52.77697+00	\N	\N	2	0
+0feb7ce3-e4fb-4918-aa82-adb3bef35ce3	FEYZA BERA EFE					165000	23000	8	\N	2026-09-04 17:37:48.56268+00	2026-09-04 17:39:53.901883+00	\N	\N	2	0
+abb1a416-0c28-4a8e-a9af-b17c031d3629	İLKE LİYA ADIGÜZEL					210000	23000	8	\N	2026-09-04 17:37:46.874948+00	2026-09-04 17:39:56.246377+00	\N	\N	2	0
+c5386f4e-6c75-482e-9a05-9499092c0731	İLKE LİYA ADIGÜZEL					210000	23000	8	\N	2026-09-04 17:38:09.892425+00	2026-09-04 17:39:57.483341+00	\N	\N	2	0
+9fa7e1aa-4f68-4f9e-9ab2-63e00ba5cf67	İPEK ÖZYÜREK					210000	23000	8	\N	2026-09-04 17:37:56.239932+00	2026-09-04 17:39:58.7174+00	\N	\N	2	0
+5b80a4aa-0051-4eb7-810f-90454a0d3f93	İPEK ÖZYÜREK					210000	23000	8	\N	2026-09-04 17:37:33.301468+00	2026-09-04 17:39:59.743972+00	\N	\N	2	0
+f9757803-cf60-4b40-9251-eae885b4c80f	KARAN ALİ BARUT					200000	23000	8	\N	2026-09-04 17:38:03.313026+00	2026-09-04 17:40:00.984739+00	\N	\N	2	0
+11464874-f02c-49e7-83a1-d32b9d1d6c48	KEREM ÇETİNHAN					210000	23000	8	\N	2026-09-04 17:37:55.989897+00	2026-09-04 17:40:03.266951+00	\N	\N	2	0
+9baa20c6-4f65-49d3-9e46-8f19d6334329	ADEN KORK					188640	23000	8	\N	2026-09-04 17:37:43.104755+00	2026-09-04 17:40:05.515332+00	\N	\N	2	0
+fda0d310-9183-4c6c-904d-ff5bba6793fc	MEHMET ALİ USLUER					68880	16100	8	\N	2026-09-04 17:37:36.678767+00	2026-09-04 17:40:07.317547+00	\N	\N	2	0
+c68b7ea1-24d2-430a-8f12-f5fce33a36fc	MEHMET SELİM ÖZDEMİR					210000	23000	8	\N	2026-09-04 17:37:50.806446+00	2026-09-04 17:40:08.541867+00	\N	\N	2	0
+833fd3bc-5969-487b-bab2-1083d85a635e	MEHMET SELİM ÖZDEMİR					210000	23000	8	\N	2026-09-04 17:37:26.949546+00	2026-09-04 17:40:09.67135+00	\N	\N	2	0
+904e4741-f119-43d7-af69-fb660cbef2da	ÖMER SEFA ŞENGÜL					190000	23000	8	\N	2026-09-04 17:37:57.502136+00	2026-09-04 17:40:12.957051+00	\N	\N	2	0
+b3f1dc6f-f85a-45d8-bd2b-8750276118e0	ÖMER YILDIZ					68880	16100	8	\N	2026-09-04 17:37:51.844207+00	2026-09-04 17:40:15.202767+00	\N	\N	2	0
+c7d9ce0b-2f29-4985-a597-ee8f7708c5ad	ÖMER YILDIZ					68880	16100	8	\N	2026-09-04 17:37:28.179396+00	2026-09-04 17:40:16.223379+00	\N	\N	2	0
+922db9a0-e7c9-45c9-99c9-d8d260b35463	SARE KARAKAŞ					68880	16100	8	\N	2026-09-04 17:37:58.598616+00	2026-09-04 17:40:19.517782+00	\N	\N	2	0
+bb4f55f0-80eb-4155-8e9e-9c8e3378cbe3	SELİM TALHA ÖZMEN					210000	23000	8	\N	2026-09-04 17:37:59.73002+00	2026-09-04 17:40:20.733553+00	\N	\N	2	0
+49ff4553-e25d-415d-8dd9-4543f8fba045	AHMET EYMEN ARSLAN					200000	23000	8	2026-09-04 17:43:24.781+00	2026-09-04 17:37:47.946129+00	2026-09-04 17:43:25.748485+00	\N	\N	2	0
+546dcb16-c912-4af7-8a16-1538e66f5ec4	SÜLEYMAN FEHMİ BALCI					68880	16100	8	\N	2026-09-04 17:38:00.957182+00	2026-09-04 17:40:23.528404+00	\N	\N	2	0
+0497efd0-0b65-43dd-b1f4-68adc74f0e0b	SÜLEYMAN FEHMİ BALCI					68880	16100	8	2026-09-04 17:41:23.037+00	2026-09-04 17:37:37.805542+00	2026-09-04 17:41:24.015756+00	\N	\N	2	0
+0dbc0f2c-37eb-4116-8d4e-ea165bc337dd	TALHA ENES YILMAZ					68880	16100	8	\N	2026-09-04 17:37:29.736721+00	2026-09-04 17:40:26.049391+00	\N	\N	2	0
+eedb292f-fafc-443d-9206-ba5ff1fb9600	TUNAHAN ÜNAL					68880	16100	8	\N	2026-09-04 17:37:39.034825+00	2026-09-04 17:40:27.178466+00	\N	\N	2	0
+3e07bf2e-3802-4f8a-83ce-bc022c18da32	URAS HAMZA YILDIZ					210000	23000	8	\N	2026-09-04 17:38:00.950463+00	2026-09-04 17:40:29.349919+00	\N	\N	2	0
+8603d6ee-0683-47bf-8d9f-227c38914369	ZEYNEP AKÇA ŞİMŞEK					210000	23000	8	2026-09-04 17:40:22.873+00	2026-09-04 17:37:54.085887+00	2026-09-04 17:40:32.731162+00	\N	\N	2	0
+60614cac-4e0e-4901-9b0c-fc9669fc1367	YAHYA BURAK ALÇİÇEK					210000	23000	8	\N	2026-09-04 17:38:03.310762+00	2026-09-04 17:40:31.699584+00	\N	\N	2	0
+d8ae4d82-c71a-4ec1-bdb2-82239ba3ce22	YAHYA BURAK ALÇİÇEK					210000	23000	8	2026-09-04 17:40:31.023+00	2026-09-04 17:37:40.17716+00	2026-09-04 17:40:31.988897+00	\N	\N	2	0
+87c4c0c7-c177-4185-853d-c50eb808b8a2	ZEYNEP AKÇA ŞİMŞEK					210000	23000	8	\N	2026-09-04 17:37:30.946345+00	2026-09-04 17:40:33.731967+00	\N	\N	2	0
+888bafa8-04ef-4fe1-bd35-1641e3617464	ZEYNEP YILMAZ					210000	23000	8	\N	2026-09-04 17:38:02.076872+00	2026-09-04 17:40:34.868428+00	\N	\N	2	0
+ba4c3a61-63b7-4ce3-8569-347cf7bf3f47	ARYA YILDIZ					210000	23000	8	2026-09-04 17:40:56.664+00	2026-09-04 17:37:19.794907+00	2026-09-04 17:40:57.63948+00	\N	\N	2	0
+acffe226-c8c6-4479-8995-805625673b97	DEFNE CİHAN					180000	23000	8	\N	2026-09-04 17:38:10.995771+00	2026-09-04 17:39:35.875239+00	\N	\N	2	0
+8be32c92-92cd-487e-9075-e7190b0c15ef	OSMAN FEZA KAYA					210000	23000	8	\N	2026-09-04 17:38:13.267578+00	2026-09-04 17:40:17.454965+00	\N	\N	2	0
+949be70b-9eb9-433f-a57f-5183e064b10b	AYŞE FERİHA İNCE					68880	16100	8	\N	2026-09-04 17:38:13.263751+00	2026-09-04 17:39:25.328096+00	\N	\N	2	0
+a40fb66b-a8a3-49e9-a760-7cc73bf6dcc9	DEFNE MELEK KOCA					200000	23000	8	\N	2026-09-04 17:38:16.737422+00	2026-09-04 17:39:38.337032+00	\N	\N	2	0
+b03bceea-2579-43a0-9c08-3a92a6a464b4	AHMET EYMEN ARSLAN					200000	23000	8	\N	2026-09-04 17:38:10.996364+00	2026-09-04 17:40:07.856168+00	\N	\N	2	0
+ac4eee62-80f4-44eb-be84-5ab0866bb9d9	MERYEM BEDİA TUNCER					68880	16100	8	\N	2026-09-04 17:38:15.589046+00	2026-09-04 17:40:11.936005+00	\N	\N	2	0
+c737ac9f-9b0e-4d94-9120-cd782dbe6840	SARE KARAKAŞ					68880	16100	8	\N	2026-09-04 17:38:21.330451+00	2026-09-04 17:40:18.478236+00	\N	\N	2	0
+d94575ea-bb76-4d22-aedd-947b0bdc2ee0	DİLA DEĞİŞİCİ					200000	23000	8	\N	2026-09-04 17:38:17.845859+00	2026-09-04 17:39:40.595256+00	\N	\N	2	0
+3dd8b9e3-2ece-49f6-b479-6e57d05d45cc	GÜLDEHAN KUL					68880	16100	8	\N	2026-09-04 17:38:12.11763+00	2026-09-04 17:39:55.21707+00	\N	\N	2	0
+53436d14-e337-463e-af78-280914b287f5	MAYSA SÖNMEZ					210000	23000	8	\N	2026-09-04 17:38:14.463741+00	2026-09-04 17:40:04.8997+00	\N	\N	2	0
+3b7b7040-8851-4651-9b39-bb41f8af71de	ÖMER SEFA ŞENGÜL					190000	23000	8	\N	2026-09-04 17:38:20.196726+00	2026-09-04 17:40:14.078533+00	\N	\N	2	0
+e85e7f7f-1def-4285-8988-fbf8bf7f5146	AHMET TUNA ALKAN					97900	23000	8	\N	2026-09-04 17:38:12.129348+00	2026-09-04 17:39:05.570998+00	\N	\N	2	0
+de9602d9-e0b5-4b3f-a7aa-90cfefa5eb4f	AYŞE FERİDE ÇİMENDAĞ					158000	23000	8	\N	2026-09-04 17:37:21.01022+00	2026-09-04 17:39:21.761879+00	\N	\N	2	0
+4ff328f0-d7c0-4e05-86a4-e693291f4441	AYŞE SARE BUĞUR					97900	23000	8	\N	2026-09-04 17:38:14.468095+00	2026-09-04 17:39:31.172906+00	\N	\N	2	0
+1a349b89-d1d3-49e5-9abe-4df1bb4e84a6	aaaaa					120000	0	9	2026-09-04 17:39:37.812+00	2026-09-04 17:39:09.468453+00	2026-09-04 17:39:38.771565+00	\N	\N	2	0
+4e6e62aa-2a80-404e-b569-03a44e186fea	aaaaa					120000	0	9	2026-09-04 17:39:44.371+00	2026-09-04 17:39:11.396729+00	2026-09-04 17:39:45.329504+00	\N	\N	2	0
+96e8ef9f-2d53-43d6-8c4c-1f7e3d028eb0	KEREM ÇETİNHAN					210000	23000	8	\N	2026-09-04 17:38:19.076214+00	2026-09-04 17:40:02.124644+00	\N	\N	2	0
+44bc66ea-43a9-4d4b-8384-109afdd6bc77	MERYEM BEDİA TUNCER					68880	16100	8	\N	2026-09-04 17:37:52.240349+00	2026-09-04 17:40:10.79674+00	\N	\N	2	0
+9c434588-21de-41af-9407-9f4633482805	TALHA ENES YILMAZ					68880	16100	8	2026-09-04 17:41:16.604+00	2026-09-04 17:37:52.960786+00	2026-09-04 17:41:17.576185+00	\N	\N	2	0
+8cf4a0a4-035c-4431-815d-0d361ac3cd92	ADEN KORK					188640	23000	8	2026-09-04 17:43:08.194+00	2026-09-04 17:37:18.537945+00	2026-09-04 17:43:09.429635+00	\N	\N	2	0
 \.
 
 
@@ -1709,6 +1998,22 @@ de9602d9-e0b5-4b3f-a7aa-90cfefa5eb4f	AYŞE FERİDE ÇİMENDAĞ					158000	23000	
 --
 
 SELECT pg_catalog.setval('public.schools_id_seq', 1, false);
+
+
+--
+-- Name: requests requests_pkey; Type: CONSTRAINT; Schema: app_private; Owner: -
+--
+
+ALTER TABLE ONLY app_private.requests
+    ADD CONSTRAINT requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sync_revision sync_revision_pkey; Type: CONSTRAINT; Schema: app_private; Owner: -
+--
+
+ALTER TABLE ONLY app_private.sync_revision
+    ADD CONSTRAINT sync_revision_pkey PRIMARY KEY (id);
 
 
 --
@@ -1841,6 +2146,13 @@ CREATE INDEX idx_students_active ON public.students USING btree (archived_at) WH
 
 
 --
+-- Name: idx_students_school; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_students_school ON public.students USING btree (school_id);
+
+
+--
 -- Name: installments trg_installments_touch; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1862,10 +2174,80 @@ CREATE TRIGGER trg_student_school BEFORE INSERT ON public.students FOR EACH ROW 
 
 
 --
+-- Name: installments trg_student_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_student_version AFTER INSERT OR DELETE OR UPDATE ON public.installments FOR EACH ROW EXECUTE FUNCTION app_private.bump_student();
+
+
+--
+-- Name: payments trg_student_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_student_version AFTER INSERT OR DELETE OR UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION app_private.bump_student();
+
+
+--
 -- Name: students trg_students_touch; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER trg_students_touch BEFORE UPDATE ON public.students FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+
+--
+-- Name: app_control trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.app_control FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: installments trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.installments FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: payment_lines trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.payment_lines FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: payments trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.payments FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: profiles trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.profiles FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: settings trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.settings FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: students trg_sync_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_sync_revision AFTER INSERT OR DELETE OR UPDATE ON public.students FOR EACH STATEMENT EXECUTE FUNCTION app_private.bump_revision();
+
+
+--
+-- Name: students trg_version_student; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_version_student BEFORE UPDATE ON public.students FOR EACH ROW EXECUTE FUNCTION app_private.version_student();
 
 
 --
@@ -1981,6 +2363,18 @@ ALTER TABLE ONLY public.students
 
 
 --
+-- Name: requests; Type: ROW SECURITY; Schema: app_private; Owner: -
+--
+
+ALTER TABLE app_private.requests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: sync_revision; Type: ROW SECURITY; Schema: app_private; Owner: -
+--
+
+ALTER TABLE app_private.sync_revision ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: app_control; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1990,7 +2384,7 @@ ALTER TABLE public.app_control ENABLE ROW LEVEL SECURITY;
 -- Name: app_control app_control_admin_write; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY app_control_admin_write ON public.app_control FOR UPDATE TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
+CREATE POLICY app_control_admin_write ON public.app_control FOR UPDATE TO authenticated USING (( SELECT public.is_admin() AS is_admin)) WITH CHECK (((db_enabled = false) AND (( SELECT public.current_role_name() AS current_role_name) = 'admin'::text)));
 
 
 --
@@ -2067,14 +2461,7 @@ ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 -- Name: profiles profiles_admin_read; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY profiles_admin_read ON public.profiles FOR SELECT TO authenticated USING (public.is_admin());
-
-
---
--- Name: profiles profiles_admin_write; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY profiles_admin_write ON public.profiles TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
+CREATE POLICY profiles_admin_read ON public.profiles FOR SELECT TO authenticated USING ((( SELECT public.is_admin() AS is_admin) AND (school_id = ( SELECT public.current_school_id() AS current_school_id))));
 
 
 --
@@ -2139,19 +2526,337 @@ ALTER TABLE public.students ENABLE ROW LEVEL SECURITY;
 -- Name: students students_admin_write; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY students_admin_write ON public.students TO authenticated USING ((public.is_admin() AND (school_id = public.current_school_id()))) WITH CHECK ((public.is_admin() AND (school_id = public.current_school_id())));
+CREATE POLICY students_admin_write ON public.students TO authenticated USING ((( SELECT public.is_admin() AS is_admin) AND (school_id = ( SELECT public.current_school_id() AS current_school_id)))) WITH CHECK ((( SELECT public.is_admin() AS is_admin) AND (school_id = ( SELECT public.current_school_id() AS current_school_id))));
 
 
 --
 -- Name: students students_read; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY students_read ON public.students FOR SELECT TO authenticated USING ((public.can_use() AND (school_id = public.current_school_id())));
+CREATE POLICY students_read ON public.students FOR SELECT TO authenticated USING ((( SELECT public.can_use() AS can_use) AND (school_id = ( SELECT public.current_school_id() AS current_school_id))));
+
+
+--
+-- Name: SCHEMA public; Type: ACL; Schema: -; Owner: -
+--
+
+GRANT USAGE ON SCHEMA public TO postgres;
+GRANT USAGE ON SCHEMA public TO anon;
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT USAGE ON SCHEMA public TO service_role;
+
+
+--
+-- Name: FUNCTION bump_revision(); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.bump_revision() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION bump_student(); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.bump_student() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION version_student(); Type: ACL; Schema: app_private; Owner: -
+--
+
+REVOKE ALL ON FUNCTION app_private.version_student() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION app_enabled(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.app_enabled() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.app_enabled() TO authenticated;
+
+
+--
+-- Name: FUNCTION can_use(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.can_use() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.can_use() TO authenticated;
+
+
+--
+-- Name: FUNCTION current_role_name(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.current_role_name() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.current_role_name() TO authenticated;
+
+
+--
+-- Name: FUNCTION current_school_id(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.current_school_id() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.current_school_id() TO authenticated;
+
+
+--
+-- Name: FUNCTION handle_new_user(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION import_students(p_request_id uuid, p_students jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.import_students(p_request_id uuid, p_students jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.import_students(p_request_id uuid, p_students jsonb) TO authenticated;
+
+
+--
+-- Name: FUNCTION is_admin(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.is_admin() TO authenticated;
+
+
+--
+-- Name: FUNCTION next_receipt_number(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.next_receipt_number() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION record_payment(p_student_id uuid, p_method text, p_note text, p_lines jsonb, p_rebalance jsonb, p_paid_on date); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.record_payment(p_student_id uuid, p_method text, p_note text, p_lines jsonb, p_rebalance jsonb, p_paid_on date) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION record_payment_once(p_request_id uuid, p_payload jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.record_payment_once(p_request_id uuid, p_payload jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.record_payment_once(p_request_id uuid, p_payload jsonb) TO authenticated;
+
+
+--
+-- Name: FUNCTION rls_auto_enable(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.save_student_graph(p_student jsonb, p_installments jsonb, p_expected_version bigint) TO authenticated;
+
+
+--
+-- Name: FUNCTION set_student_school(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.set_student_school() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION sync_state(p_revision text, p_data boolean); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.sync_state(p_revision text, p_data boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.sync_state(p_revision text, p_data boolean) TO authenticated;
+
+
+--
+-- Name: FUNCTION sync_version(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.sync_version() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.sync_version() TO authenticated;
+
+
+--
+-- Name: FUNCTION touch_updated_at(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.touch_updated_at() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION validate_student_plan(p_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.validate_student_plan(p_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.validate_student_plan(p_id uuid) TO authenticated;
+
+
+--
+-- Name: FUNCTION void_payment(p_payment_id uuid, p_reason text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.void_payment(p_payment_id uuid, p_reason text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.void_payment(p_payment_id uuid, p_reason text) TO authenticated;
+
+
+--
+-- Name: TABLE app_control; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.app_control TO service_role;
+GRANT SELECT ON TABLE public.app_control TO authenticated;
+
+
+--
+-- Name: COLUMN app_control.db_enabled; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT UPDATE(db_enabled) ON TABLE public.app_control TO authenticated;
+
+
+--
+-- Name: TABLE installments; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.installments TO service_role;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.installments TO authenticated;
+
+
+--
+-- Name: TABLE payment_lines; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.payment_lines TO service_role;
+GRANT SELECT ON TABLE public.payment_lines TO authenticated;
+
+
+--
+-- Name: TABLE payments; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.payments TO service_role;
+GRANT SELECT ON TABLE public.payments TO authenticated;
+
+
+--
+-- Name: TABLE installment_state; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.installment_state TO service_role;
+GRANT SELECT ON TABLE public.installment_state TO authenticated;
+
+
+--
+-- Name: TABLE profiles; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.profiles TO service_role;
+GRANT SELECT ON TABLE public.profiles TO authenticated;
+
+
+--
+-- Name: TABLE receipt_counters; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.receipt_counters TO authenticated;
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.receipt_counters TO service_role;
+
+
+--
+-- Name: TABLE receipt_counters_backup; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.receipt_counters_backup TO authenticated;
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.receipt_counters_backup TO service_role;
+
+
+--
+-- Name: TABLE schools; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.schools TO authenticated;
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.schools TO service_role;
+
+
+--
+-- Name: TABLE settings; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.settings TO service_role;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.settings TO authenticated;
+
+
+--
+-- Name: TABLE students; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.students TO service_role;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.students TO authenticated;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR SEQUENCES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR SEQUENCES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO anon;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR FUNCTIONS; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR FUNCTIONS; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO service_role;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR TABLES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO postgres;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLES TO anon;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLES TO authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLES TO service_role;
+
+
+--
+-- Name: DEFAULT PRIVILEGES FOR TABLES; Type: DEFAULT ACL; Schema: public; Owner: -
+--
+
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO postgres;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO anon;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO service_role;
 
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 4VmsDyfDf5rJ5R2YefeuljyB6B7sfrQOdJfP09D9oPepMUF3dSyWqlZArq9M7a7
+\unrestrict U968WIxE48grw1FOz3QaO73fc2kHEi2UZWxGcoOX81rndHAfzwap7PfGHDcFFsX
 
