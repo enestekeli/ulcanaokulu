@@ -17,6 +17,25 @@ function fixture(handler) {
   return { store, calls };
 }
 const rows = {students:[],installments:[],payments:[],paymentLines:[]};
+
+test('receipt correction reverses original amount before preparing atomic RPC', async () => {
+  const graph = { students:[{id:'s',name:'QA',total_fee:1000,version:7}],
+    installments:[{id:'i',student_id:'s',amount:1000,month_index:8,due_year:2026,type:'tuition'}],
+    payments:[{id:'p',student_id:'s',amount:800,method:'Nakit',paid_on:'2026-09-05'}],
+    paymentLines:[{payment_id:'p',installment_id:'i',amount:800}] };
+  const {store,calls} = fixture(async name => ({data:name==='sync_state'?{ok:true,role:'admin',rows:graph,revision:'1'}:{}}));
+  await assert.rejects(()=>store.updatePayment({receiptId:'p',amount:900,method:'Nakit',expectedVersion:6}),/değişti/);
+  await assert.rejects(()=>store.updatePayment({receiptId:'p',amount:1001,method:'Nakit',expectedVersion:7}),/bakiye/);
+  await store.updatePayment({receiptId:'p',amount:900,method:'Havale/EFT',note:'Düzeltme',expectedVersion:7});
+  const writes = calls.filter(c=>c.name==='correct_payment');
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].payload.p_payload.p_lines,[{installment_id:'i',amount:900}]);
+  assert.equal(writes[0].payload.p_payment_id,'p');
+  assert.equal(graph.paymentLines[0].amount,800);
+  await store.voidPayment('p');
+  assert.equal(calls.at(-2).name,'void_payment');
+  assert.equal(calls.at(-1).payload.p_revision,null);
+});
 const student = {
   id: 'student',
   name: 'QA',

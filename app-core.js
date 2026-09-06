@@ -431,7 +431,34 @@ const AppCore = (() => {
     };
   }
 
+  function parseMoneyInput(value) {
+    if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? value : NaN;
+    const text = String(value ?? "").trim();
+    if (!text) return 0;
+    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(text)) return NaN;
+    const amount = Number(text.replace(/\./g, "").replace(",", "."));
+    return Number.isSafeInteger(amount) ? amount : NaN;
+  }
+
+  // Work on a copy: a failed correction must leave the current state intact.
+  function reverseReceipt(student, receipt) {
+    const draft = JSON.parse(JSON.stringify(student));
+    for (const line of receipt.lineItems || []) {
+      const item = draft.installments.find(entry => line.installmentId
+        ? entry.id === line.installmentId
+        : entry.month === line.month && Number(entry.dueYear) === Number(line.dueYear)
+          && (entry.type || "tuition") === (line.type || "tuition"));
+      if (!item || Number(item.paidAmount) < Number(line.amount)) throw new Error("Tahsilatın taksit eşleşmesi bulunamadı. Listeyi yenileyin.");
+      item.paidAmount = Math.round((Number(item.paidAmount) - Number(line.amount)) * 100) / 100;
+      if (!item.paidAmount) { item.paidAt = null; item.method = null; item.note = ""; }
+    }
+    if (!receipt.lineItems?.length) throw new Error("Tahsilatın taksit bilgileri eksik.");
+    return draft;
+  }
+
   return {
+    parseMoney: parseMoneyInput,
+    reverseReceipt,
     uid,
     monthNames,
     studentImportHeaders,

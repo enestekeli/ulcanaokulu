@@ -28,6 +28,8 @@ async function main() {
     await exec(file('CANLI_IYILESTIRME.sql'));
     await exec(file('GUN_KAPATMA.sql'));
     await exec(file('GUN_KAPATMA.sql'));
+    await exec(file('TAHSILAT_DUZELTME.sql'));
+    await exec(file('TAHSILAT_DUZELTME.sql'));
     console.log('PASS migration is repeatable');
     for (const id of [admin,staff,other]) await q("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,'{\"role\":\"admin\",\"school_id\":2}')",[id,`${id}@test.invalid`]);
     assert.equal((await q('select role from public.profiles where id=$1',[admin]))[0].role,'personel');
@@ -53,6 +55,42 @@ async function main() {
     assert.equal((await rpc('sync_state',[])).rows.students.length,101);
     console.log('PASS invalid import rolls back every row');
     let student = mapper.fromDatabase(snapshot.rows,core).students[0];
+    {
+      const correctionStudent = mapper.fromDatabase(snapshot.rows,core).students[1];
+      const original = await rpc('record_payment_once',[randomUUID(),JSON.stringify(mapper.toPaymentPayload(correctionStudent,{amount:1500,method:'Nakit'},core))]);
+      const current = mapper.fromDatabase((await rpc('sync_state',[])).rows,core);
+      const receipt = current.receipts.find(r=>r.id===original.payment_id);
+      const owner = current.students.find(s=>s.id===receipt.studentId);
+      const draft = core.reverseReceipt(owner,receipt);
+      const correction = mapper.toPaymentPayload(draft,{amount:750,method:'Havale/EFT',note:'Düzeltme'},core);
+      await asUser(staff);
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(correction)]),/Yetkisiz/);
+      await asUser(other);
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(correction)]),/bulunamadi/);
+      await asUser(admin);
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,0,JSON.stringify(correction)]),/baska bilgisayarda/);
+      const bad = {...correction,p_lines:[]};
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(bad)]),/satiri yok/);
+      assert.equal((await q('select voided_at from public.payments where id=$1',[receipt.id]))[0].voided_at,null);
+      const day=(await q('select paid_on::text as day from public.payments where id=$1',[receipt.id]))[0].day;
+      const closed=await rpc('set_day_closed',[day,true,0]);
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(correction)]),/Gun kapali/);
+      await rpc('set_day_closed',[day,false,closed.version]);
+      const fixed=await rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(correction)]);
+      const after=mapper.fromDatabase((await rpc('sync_state',[])).rows,core);
+      assert.equal(after.receipts.some(r=>r.id===receipt.id),false);
+      assert.equal(after.receipts.find(r=>r.id===fixed.payment_id).amount,750);
+      assert.equal(core.studentTotals(after.students.find(s=>s.id===owner.id)).paid,750);
+      await assert.rejects(()=>rpc('correct_payment',[receipt.id,owner.version,JSON.stringify(correction)]),/iptal edilmis/);
+      await rpc('void_payment',[fixed.payment_id,'Test']);
+      assert.equal(core.studentTotals(mapper.fromDatabase((await rpc('sync_state',[])).rows,core).students.find(s=>s.id===owner.id)).paid,0);
+      // Remove only isolated test fixtures, preserving pre-existing suite assumptions.
+      await exec('reset role');
+      await q('delete from public.payments where student_id=$1',[owner.id]);
+      await q('delete from public.day_closures where school_id=1 and day=$1',[day]);
+      await asUser(admin);
+      console.log('PASS correction: permissions, school isolation, closed day, stale state, rollback, balances and deletion');
+    }
     const payload = mapper.toPaymentPayload(student,{installmentId:student.installments[0].id,amount:2000,method:'Nakit'},core);
     const paymentKey = randomUUID();
     const paid = await rpc('record_payment_once',[paymentKey,JSON.stringify(payload)]);

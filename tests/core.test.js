@@ -1,4 +1,11 @@
 const assert = require("node:assert/strict");
+
+for (const [input, expected] of [["95.560",95560],["96.000",96000],["95560",95560],["1.234.567",1234567],["95.560,00",95560],["",0]]) {
+  assert.equal(require('../app-core').parseMoney(input), expected);
+}
+for (const input of ["95.6", "95.560,50", "-100", "1e5", "12.34.567", "abc"]) {
+  assert.ok(Number.isNaN(require('../app-core').parseMoney(input)), input);
+}
 const {
   buildInstallments,
   buildPaymentDistribution,

@@ -140,6 +140,7 @@ const DataMapper = (() => {
           note: payment.note || "",
           date: api.localDateLabel(payment.paid_on),
           lineItems: lines.map(({ line, item }) => ({
+            installmentId: item.id,
             month: item.month,
             dueYear: item.dueYear,
             type: item.type,

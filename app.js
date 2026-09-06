@@ -1,6 +1,7 @@
 const currentYear = new Date().getFullYear();
 const {
   uid,
+  parseMoney,
   monthNames,
   buildInstallments,
   buildStationeryInstallment,
@@ -77,6 +78,7 @@ const els = {
   openOnlyFilter: document.querySelector("#openOnlyFilter"),
   studentModal: document.querySelector("#studentModal"),
   paymentModal: document.querySelector("#paymentModal"),
+  receiptEditModal: document.querySelector("#receiptEditModal"),
   bulkPaymentModal: document.querySelector("#bulkPaymentModal"),
   monthsModal: document.querySelector("#monthsModal"),
   studentForm: document.querySelector("#studentForm"),
@@ -114,6 +116,7 @@ let pendingRemoteRefresh = false;
 let writeBusy = false;
 let uiGeneration = 0;
 let importDraft = null;
+let receiptEditDraft = null;
 
 function operationStatus(message, busy = false) {
   const status = document.querySelector("#operationStatus");
@@ -176,7 +179,7 @@ function apply(result) {
 }
 
 function anyModalOpen() {
-  return [els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].some((dialog) => dialog.open);
+  return [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].some((dialog) => dialog.open);
 }
 
 const numberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -711,6 +714,7 @@ function getDailyRows(date = selectedDailyDate()) {
         note: receipt.note || "",
         paidAt: localDateLabel(receipt.date),
         receiptNumber: receipt.number || "",
+        receiptId: receipt.id,
       };
     })
     .sort((a, b) => a.studentName.localeCompare(b.studentName, "tr-TR") || a.receiptNumber.localeCompare(b.receiptNumber, "tr-TR"));
@@ -772,7 +776,7 @@ function renderDailyCollections() {
           <div class="cell right"><div class="value">${currency(row.amount)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(row.method)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(row.motherPhone || row.fatherPhone || "-")}</div></div>
-          <div class="cell"><div class="value muted">${escapeHtml(row.note || "-")}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.note || "-")}</div><div class="row-actions">${receiptActions({ id: row.receiptId, date: row.paidAt })}</div></div>
         </div>`
       )
       .join("");
@@ -816,6 +820,7 @@ function renderReceipts() {
           <div class="cell right"><div class="value muted">${escapeHtml(receipt.date)}</div></div>
           <div class="cell right">
             <div class="row-actions">
+              ${receiptActions(receipt)}
               <button class="small-button" type="button" data-action="pdf-receipt" data-id="${receipt.id}">PDF</button>
               <button class="small-button" type="button" data-action="word-receipt" data-id="${receipt.id}">Word</button>
             </div>
@@ -872,9 +877,9 @@ function installmentEditorKey(item) {
 }
 
 function updateInstallmentEditorTotal() {
-  const total = Number(document.querySelector("#totalFee").value);
+  const total = parseMoney(document.querySelector("#totalFee").value);
   const totalDraft = [...els.installmentEditor.querySelectorAll(".installment-amount")].reduce(
-    (sum, input) => sum + Number(input.value || 0),
+    (sum, input) => sum + parseMoney(input.value || 0),
     0
   );
   const totalNode = els.installmentEditor.querySelector(".installment-editor-total");
@@ -886,7 +891,7 @@ function updateInstallmentEditorTotal() {
 
 function renderInstallmentEditor(sourceInstallments = null, options = {}) {
   const { useExistingAmounts = true } = options;
-  const total = Number(document.querySelector("#totalFee").value);
+  const total = parseMoney(document.querySelector("#totalFee").value);
   const count = Number(document.querySelector("#installmentCount").value);
   const startMonth = Number(document.querySelector("#startMonth").value);
   const currentStudentId = document.querySelector("#studentId").value;
@@ -937,7 +942,7 @@ function renderInstallmentEditor(sourceInstallments = null, options = {}) {
                 <input class="installment-amount" data-key="${key}" data-id="${item.id}" data-month-index="${item.monthIndex}"
                   data-due-year="${item.dueYear}" data-month="${escapeHtml(item.month)}" data-paid-amount="${item.paidAmount}"
                   data-paid-at="${escapeHtml(item.paidAt || "")}" data-method="${escapeHtml(item.method || "")}"
-                  data-note="${escapeHtml(item.note || "")}" type="number" min="${item.paidAmount}" step="1" value="${item.amount}" />
+                  data-note="${escapeHtml(item.note || "")}" type="text" inputmode="decimal" data-money value="${Number(item.amount).toLocaleString("tr-TR", { maximumFractionDigits: 2 })}" />
                 <span>₺</span>
               </div>
             </label>`;
@@ -958,7 +963,7 @@ function readInstallmentEditor() {
     dueYear: Number(input.dataset.dueYear),
     month: input.dataset.month,
     type: "tuition",
-    amount: Number(input.value),
+    amount: parseMoney(input.value),
     paidAmount: Number(input.dataset.paidAmount || 0),
     paidAt: input.dataset.paidAt || null,
     method: input.dataset.method || null,
@@ -970,8 +975,8 @@ async function saveStudent(event) {
   event.preventDefault();
   const id = document.querySelector("#studentId").value || uid("stu");
   const current = state.students.find((student) => student.id === id);
-  const totalFee = Number(document.querySelector("#totalFee").value);
-  const stationeryFee = Number(document.querySelector("#stationeryFee").value || 0);
+  const totalFee = parseMoney(document.querySelector("#totalFee").value);
+  const stationeryFee = parseMoney(document.querySelector("#stationeryFee").value || 0);
   const startMonth = Number(document.querySelector("#startMonth").value);
   const installmentCount = Number(document.querySelector("#installmentCount").value);
   const editedInstallments = readInstallmentEditor();
@@ -1191,7 +1196,7 @@ async function savePayment(event) {
 
   const categoryTotals = studentCategoryTotals(student);
   const payableTotal = installment.type === "stationery" ? categoryTotals.stationery.remaining : categoryTotals.tuition.remaining;
-  const entered = Number(document.querySelector("#paymentAmount").value);
+  const entered = parseMoney(document.querySelector("#paymentAmount").value);
 
   if (!Number.isFinite(entered) || entered <= 0) return;
 
@@ -1262,7 +1267,7 @@ function updateBulkPaymentSummary() {
   const open = unpaidInstallments(student);
   amountInput.max = totals.remaining;
   if (!amountInput.value) amountInput.value = totals.remaining;
-  const entered = Number(amountInput.value || 0);
+  const entered = parseMoney(amountInput.value || 0);
   const distribution = buildPaymentDistribution(student, Math.min(entered || totals.remaining, totals.remaining));
   const preview = distribution
     .slice(0, 3)
@@ -1293,7 +1298,7 @@ async function saveBulkPayment(event) {
   if (!student) return;
 
   const totals = studentTotals(student);
-  const entered = Number(document.querySelector("#bulkPaymentAmount").value);
+  const entered = parseMoney(document.querySelector("#bulkPaymentAmount").value);
   if (!Number.isFinite(entered) || entered <= 0) return;
 
   if (entered > totals.remaining) {
@@ -1847,6 +1852,8 @@ document.body.addEventListener("click", (event) => {
   const target = event.target.closest("button[data-action]");
   if (!target) return;
 
+  if (target.dataset.action === "edit-receipt") openReceiptEdit(target.dataset.id);
+  if (target.dataset.action === "void-receipt") runAction(() => deleteReceipt(target.dataset.id), { write: true })(event);
   if (target.dataset.action === "edit") {
     openStudentModal(state.students.find((student) => student.id === target.dataset.id));
   }
@@ -1892,7 +1899,7 @@ document.addEventListener("click", (event) => {
 
 // Taksit planı önizlemesi: kaydetmeden önce aylık tutar görünsün.
 function updatePlanPreview() {
-  const total = Number(document.querySelector("#totalFee").value);
+  const total = parseMoney(document.querySelector("#totalFee").value);
   const count = Number(document.querySelector("#installmentCount").value);
   const startMonth = Number(document.querySelector("#startMonth").value);
 
@@ -1924,7 +1931,7 @@ function updatePlanPreview() {
 
 document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
-  const modalOpen = [els.studentModal, els.paymentModal, els.monthsModal].some((dialog) => dialog.open);
+  const modalOpen = [els.receiptEditModal, els.studentModal, els.paymentModal, els.monthsModal].some((dialog) => dialog.open);
 
   // "/" aramaya odaklanır, Escape arama kutusunu temizler.
   if (event.key === "/" && !typing && !modalOpen) {
@@ -1995,7 +2002,7 @@ window.addEventListener("focus", () => refreshFromStore({ force: true }));
 window.addEventListener("online", () => els.appShell.hidden ? openGate() : refreshFromStore());
 window.addEventListener("offline", () => blockScreen({ reason: "offline" }));
 
-[els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
+[els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
   dialog.addEventListener("close", () => {
     if (pendingRemoteRefresh) refreshFromStore({ force: true });
   });
@@ -2032,8 +2039,10 @@ function clearScreen() {
   els.searchInput.value = "";
   importDraft = null;
   operationStatus("");
-  [els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach(dialog => dialog.close());
-  [els.studentForm, els.paymentForm, els.bulkPaymentForm].forEach(form => form.reset());
+  [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach(dialog => dialog.close());
+  [els.studentForm, els.paymentForm, els.bulkPaymentForm, document.querySelector("#receiptEditForm")].forEach(form => form.reset());
+  receiptEditDraft = null;
+  document.querySelector("#receiptEditSummary").textContent = "";
   [els.monthsList, els.installmentEditor, els.paymentSummary, els.bulkPaymentSummary].forEach(node => node.replaceChildren());
   renderMetrics(); renderStudents(); renderPaymentFilter(); renderInstallments(); renderDailyCollections(); renderReceipts();
 }
@@ -2176,3 +2185,46 @@ async function init() {
 }
 
 init();
+
+document.addEventListener("input", event => {
+  if (event.target.matches("[data-money]")) event.target.setCustomValidity(Number.isFinite(parseMoney(event.target.value)) ? "" : "Tutarı tam TL olarak girin. Örnek: 95.560");
+});
+document.addEventListener("blur", event => {
+  const input = event.target;
+  if (input.matches("[data-money]") && input.value.trim() && Number.isFinite(parseMoney(input.value))) input.value = parseMoney(input.value).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+}, true);
+
+function receiptActions(receipt) {
+  if (state.role !== "admin") return "";
+  const closed = Boolean(dayClosure(localDateKey(receipt.date)));
+  return '<button class="small-button" type="button" data-action="edit-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Düzenle</button>' +
+    '<button class="small-button danger" type="button" data-action="void-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Sil</button>';
+}
+function openReceiptEdit(id) {
+  const receipt = state.receipts.find(item => item.id === id);
+  const student = state.students.find(item => item.id === receipt?.studentId);
+  if (state.role !== "admin" || !receipt || !student || dayClosure(localDateKey(receipt.date))) return;
+  receiptEditDraft = { receiptId: id, expectedVersion: student.version };
+  document.querySelector("#receiptEditSummary").textContent = receipt.studentName + ' · ' + receipt.number + ' · ' + receipt.date;
+  const input = document.querySelector("#receiptEditAmount");
+  input.value = receipt.amount.toLocaleString("tr-TR"); input.setCustomValidity("");
+  document.querySelector("#receiptEditMethod").value = receipt.method;
+  document.querySelector("#receiptEditNote").value = receipt.note || "";
+  els.receiptEditModal.showModal();
+}
+async function deleteReceipt(id) {
+  const receipt = state.receipts.find(item => item.id === id);
+  if (state.role !== "admin" || !receipt) return;
+  if (dayClosure(localDateKey(receipt.date))) throw new Error("Önce tahsilat gününü yeniden açın.");
+  const approved = await window.tahsilatApi.confirm({ title: "Tahsilatı sil", message: receipt.studentName + ' için ' + currency(receipt.amount) + ' tahsilat silinsin mi?', detail: "Makbuz iptal edilir ve tutar öğrencinin kalan borcuna geri eklenir." });
+  if (!approved) return;
+  apply(await store.voidPayment(id)); render();
+}
+document.querySelector("#cancelReceiptEdit").addEventListener("click", () => els.receiptEditModal.close());
+document.querySelector("#receiptEditForm").addEventListener("submit", runAction(async () => {
+  if (state.role !== "admin" || !receiptEditDraft) return;
+  const amount = parseMoney(document.querySelector("#receiptEditAmount").value);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Geçerli bir tutar girin.");
+  apply(await store.updatePayment({ ...receiptEditDraft, amount, method: document.querySelector("#receiptEditMethod").value, note: document.querySelector("#receiptEditNote").value.trim() }));
+  els.receiptEditModal.close(); receiptEditDraft = null; render();
+}, { write: true }));

@@ -468,6 +468,32 @@ const DataStore = (() => {
         });
       },
 
+      async voidPayment(receiptId) {
+        return exclusive(async () => {
+          await rpc("void_payment", { p_payment_id: receiptId, p_reason: "Kullanıcı tahsilatı sildi" });
+          return loadRows({ force: true });
+        });
+      },
+
+      async updatePayment({ receiptId, amount, method, note, expectedVersion }) {
+        return exclusive(async () => {
+          const loaded = await loadRows();
+          const receipt = loaded.receipts.find(item => item.id === receiptId);
+          const student = loaded.students.find(item => item.id === receipt?.studentId);
+          if (!student || !receipt) throw new Error("Tahsilat bulunamadı. Listeyi yenileyin.");
+          if (String(student.version) !== String(expectedVersion)) throw new Error("Kayıt başka bilgisayarda değişti. Pencereyi kapatıp yeniden açın.");
+          const draft = api.reverseReceipt(student, receipt);
+          const installmentId = receipt.lineItems.length === 1 ? receipt.lineItems[0].installmentId : null;
+          const eligible = installmentId && draft.installments.find(item => item.id === installmentId);
+          const remaining = draft.installments.filter(item => !eligible || (item.type || "tuition") === (eligible.type || "tuition"))
+            .reduce((sum, item) => sum + api.installmentRemaining(item), 0);
+          if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) throw new Error("Tutar sıfırdan büyük ve açık bakiye içinde olmalı.");
+          const payload = db.toPaymentPayload(draft, { installmentId, amount, method, note }, api);
+          await rpc("correct_payment", { p_payment_id: receiptId, p_expected_version: expectedVersion, p_payload: payload });
+          return loadRows({ force: true });
+        });
+      },
+
       async recordPayment({ studentId, installmentId = null, amount, method, note = "" }) {
         return exclusive(async () => {
           const key = JSON.stringify({ studentId, installmentId, amount, method, note });

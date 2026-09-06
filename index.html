@@ -299,14 +299,14 @@
             <label>
               Toplam tutar
               <div class="input-affix">
-                <input id="totalFee" required type="number" min="0" step="100" placeholder="120000" />
+                <input id="totalFee" required type="text" inputmode="decimal" data-money placeholder="120.000" />
                 <span>₺</span>
               </div>
             </label>
             <label>
               Kırtasiye tutarı
               <div class="input-affix">
-                <input id="stationeryFee" type="number" min="0" step="100" placeholder="0" />
+                <input id="stationeryFee" type="text" inputmode="decimal" data-money placeholder="0" />
                 <span>₺</span>
               </div>
             </label>
@@ -393,7 +393,7 @@
         <label>
           Ödenen toplam tutar
           <div class="input-affix">
-            <input id="bulkPaymentAmount" required type="number" min="1" step="1" />
+            <input id="bulkPaymentAmount" required type="text" inputmode="decimal" data-money />
             <span>₺</span>
           </div>
         </label>
@@ -439,7 +439,7 @@
         <label>
           Ödenen tutar
           <div class="input-affix">
-            <input id="paymentAmount" required type="number" min="1" step="1" />
+            <input id="paymentAmount" required type="text" inputmode="decimal" data-money />
             <span>₺</span>
           </div>
         </label>
@@ -463,6 +463,20 @@
       </form>
     </dialog>
 
+    <dialog id="receiptEditModal">
+      <form class="modal-card compact" id="receiptEditForm">
+        <div class="modal-head"><h2>Tahsilatı düzenle</h2></div>
+        <p id="receiptEditSummary"></p>
+        <p>Eski makbuz iptal edilir, aynı tahsilat tarihine yeni makbuz oluşturulur.</p>
+        <label>Tutar (₺)<input id="receiptEditAmount" required type="text" inputmode="decimal" data-money /></label>
+        <label>Yöntem<select id="receiptEditMethod"><option>Nakit</option><option>Havale/EFT</option><option>Kredi kartı</option></select></label>
+        <label>Not<input id="receiptEditNote" /></label>
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelReceiptEdit">Vazgeç</button>
+          <button class="primary-button" type="submit">Düzeltmeyi kaydet</button>
+        </div>
+      </form>
+    </dialog>
     <script src="node_modules/@supabase/supabase-js/dist/umd/supabase.js"></script>
     <script src="supabase-config.js"></script>
     <script src="app-core.js"></script>

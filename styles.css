@@ -1254,6 +1254,10 @@ tr.is-overdue td:first-child {
     minmax(84px, 0.6fr) minmax(78px, 0.6fr) minmax(76px, 0.6fr) 108px;
 }
 
+.receipt-row .row-actions {
+  flex-wrap: wrap;
+}
+
 .daily-row {
   grid-template-columns:
     minmax(140px, 1.2fr) minmax(100px, 0.8fr) minmax(90px, 0.7fr)
