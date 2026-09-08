@@ -27,7 +27,7 @@
   }
 
   function openPrintWindow(html, title) {
-    const printWindow = window.open("", "_blank", "noopener,noreferrer,width=900,height=700");
+    const printWindow = window.open("", "_blank", "width=900,height=700");
     if (!printWindow) throw new Error("Yazdırma penceresi açılamadı. Tarayıcı açılır pencereyi engellemiş olabilir.");
     printWindow.document.open();
     printWindow.document.write(html);
