@@ -8,6 +8,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "web": "node web-server.cjs",
+    "build:web": "node build-web.cjs",
     "test": "node tests/core.test.js && node tests/store.test.js && node tests/mapper.test.js && node --test tests/supabase-store.test.js tests/excel-worker.test.js",
     "build": "electron-builder --win nsis portable",
     "build:portable": "electron-builder --win portable",
@@ -33,6 +35,7 @@
       "supabase-config.js",
       "main.js",
       "excel-worker.js",
+      "web-api.js",
       "preload.js",
       "package.json",
       "build/icon.png"

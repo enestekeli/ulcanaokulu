@@ -241,7 +241,7 @@ const DataStore = (() => {
 
     const client = lib.createClient(cfg.url, cfg.anonKey, {
       auth: {
-        persistSession: false,
+        persistSession: typeof window !== "undefined" && window.tahsilatApi?.platform === "web",
         autoRefreshToken: true,
         detectSessionInUrl: false,
       },

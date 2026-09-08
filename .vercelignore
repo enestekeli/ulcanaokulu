@@ -1,0 +1,17 @@
+.codex-tmp/
+.playwright-mcp/
+.vercel/
+backups/
+dist/
+exe/
+exe-final/
+exe-guncel/
+exe-output/
+node_modules/
+outputs/
+web-dist/
+Tahsilat Yönetimi.app/
+*.app/
+*.zip
+*.exe
+*.log

@@ -2156,7 +2156,7 @@ els.gateRetry.addEventListener("click", async () => {
   document.addEventListener("keydown", (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (e.key.length !== 1) return;
+    if (typeof e.key !== "string" || e.key.length !== 1) return;
 
     buf = (buf + e.key.toLowerCase()).slice(-TARGET.length);
     if (el) { el.textContent = buf; el.classList.add("visible"); }
