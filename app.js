@@ -153,9 +153,6 @@ function runAction(action, { write = false } = {}) {
 }
 
 function applyPermissions() {
-  document.querySelectorAll("#openStudentModal, #excelImportBtn, [data-action='edit'], [data-action='new-student']").forEach(button => {
-    button.hidden = state.role !== "admin";
-  });
   renderDayStatus();
   renderPaymentAvailability();
 }
@@ -832,7 +829,6 @@ function renderReceipts() {
 }
 
 function openStudentModal(student) {
-  if (state.role !== "admin") return;
   const tuitionInstallments = (student?.installments || []).filter((item) => item.type !== "stationery");
   els.studentForm.reset();
   els.studentForm.dataset.version = student?.version ?? "";

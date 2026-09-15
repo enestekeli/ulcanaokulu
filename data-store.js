@@ -304,7 +304,7 @@ const DataStore = (() => {
         "23503": "Ödeme işlenmiş taksit kaldırılamaz. Mevcut taksit tutarlarını düzenleyin.",
         "23505": "Bu kayıt zaten mevcut.",
         "PDC01": "Bu gün kapatılmış. İşlem için adminin günü yeniden açması gerekiyor.",
-        "PGRST202": "Veritabanı güncellemesi eksik. CANLI_IYILESTIRME.sql uygulanmalı.",
+        "PGRST202": "Veritabanı güncellemesi eksik. PERSONEL_OGRENCI_YETKISI.sql uygulanmalı.",
       };
       const out = new Error(messages[error.code] || error.message || fallback);
       out.code = error.code;
@@ -425,9 +425,7 @@ const DataStore = (() => {
 
       async removeStudent(id) {
         return exclusive(async () => {
-          const { data, error } = await client.from("students").update({ archived_at: new Date().toISOString() }).eq("id", id).select("id");
-          throwDb(error, "Öğrenci arşivlenemedi");
-          if (!data?.length) throw new Error("Kayıt bulunamadı veya yetkiniz yok.");
+          await rpc("archive_student", { p_student_id: id });
           return loadRows();
         });
       },
