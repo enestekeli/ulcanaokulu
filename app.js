@@ -14,6 +14,7 @@ const {
   localDateKey,
   localDateLabel,
   buildPaymentDistribution,
+  fileSafeName,
   receiptFileBase,
   normalizeStudentImportRows,
   createMockData,
@@ -75,6 +76,7 @@ const els = {
   searchInput: document.querySelector("#searchInput"),
   studentStatusFilter: document.querySelector("#studentStatusFilter"),
   paymentStudentFilter: document.querySelector("#paymentStudentFilter"),
+  studentStatementPdfBtn: document.querySelector("#studentStatementPdfBtn"),
   openOnlyFilter: document.querySelector("#openOnlyFilter"),
   studentModal: document.querySelector("#studentModal"),
   paymentModal: document.querySelector("#paymentModal"),
@@ -468,6 +470,7 @@ function renderInstallments() {
   const openOnly = els.openOnlyFilter.checked;
   const groups = new Map();
   let totalRows = 0;
+  renderStudentStatementAvailability();
 
   state.students.forEach((student) => {
     if (filter !== "all" && student.id !== filter) return;
@@ -584,6 +587,13 @@ function renderInstallments() {
     });
   });
   renderPaymentAvailability();
+}
+
+function renderStudentStatementAvailability() {
+  if (!els.studentStatementPdfBtn) return;
+  const student = state.students.find((item) => item.id === els.paymentStudentFilter.value);
+  els.studentStatementPdfBtn.disabled = !student;
+  els.studentStatementPdfBtn.title = student ? `${student.name} ekstresi` : "Ekstre için tek öğrenci seçin";
 }
 
 function selectedDailyDate() {
@@ -1421,6 +1431,203 @@ async function saveReceiptWord(receiptId) {
   });
 }
 
+function studentStatementPayload(student) {
+  const totals = studentTotals(student);
+  const installments = [...(student.installments || [])]
+    .sort((a, b) => Number(a.dueYear) - Number(b.dueYear) || Number(a.monthIndex) - Number(b.monthIndex) || installmentKind(a).localeCompare(installmentKind(b), "tr-TR"))
+    .map((item) => ({
+      period: installmentLabel(item),
+      type: installmentTypeLabel(item),
+      amount: Number(item.amount || 0),
+      paid: Number(item.paidAmount || 0),
+      remaining: installmentRemaining(item),
+      status: statusLabel(installmentStatus(item)),
+      paidAt: item.paidAt || "",
+      method: item.method || "",
+      note: item.note || "",
+    }));
+
+  const receipts = state.receipts
+    .filter((receipt) => receipt.studentId === student.id || (!receipt.studentId && receipt.studentName === student.name))
+    .map((receipt) => ({
+      number: receipt.number || "",
+      date: localDateLabel(receipt.date) || receipt.date || "",
+      period: receipt.period || `${receipt.month || ""} ${receipt.dueYear || ""}`.trim(),
+      amount: Number(receipt.amount || 0),
+      method: receipt.method || "",
+      note: receipt.note || "",
+    }))
+    .sort((a, b) => localDateKey(a.date).localeCompare(localDateKey(b.date)) || a.number.localeCompare(b.number, "tr-TR"));
+
+  return {
+    student,
+    totals,
+    installments,
+    receipts,
+    generatedAt: localDateLabel(new Date()),
+  };
+}
+
+function studentStatementHtml(report) {
+  const { student, totals, installments, receipts } = report;
+  const contact = [
+    student.motherName || student.motherPhone ? `Anne: ${[student.motherName, student.motherPhone].filter(Boolean).join(" · ")}` : "",
+    student.fatherName || student.fatherPhone ? `Baba: ${[student.fatherName, student.fatherPhone].filter(Boolean).join(" · ")}` : "",
+  ].filter(Boolean);
+
+  return `
+    <!doctype html>
+    <html lang="tr">
+      <head>
+        <meta charset="UTF-8">
+        <title>${escapeHtml(student.name)} Ekstre</title>
+        <style>
+          @page { size: A4; margin: 14mm; }
+          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
+          h1 { margin: 0; font-size: 28px; letter-spacing: 0; }
+          h2 { margin: 26px 0 10px; font-size: 17px; }
+          .muted { color: #596273; }
+          .top { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid #151922; padding-bottom: 18px; }
+          .date { text-align: right; font-size: 13px; }
+          .student { margin-top: 16px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 10px; }
+          .box { border: 1px solid #d8dde6; padding: 11px; }
+          .box span { display: block; color: #596273; font-size: 11px; margin-bottom: 5px; }
+          .box strong { font-size: 16px; }
+          .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0; }
+          .summary .box { min-height: 54px; }
+          .summary strong { font-size: 20px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 8px; page-break-inside: auto; }
+          tr { page-break-inside: avoid; page-break-after: auto; }
+          th, td { border-bottom: 1px solid #d8dde6; padding: 8px 6px; text-align: left; font-size: 11.5px; vertical-align: top; }
+          th { color: #596273; font-size: 10px; text-transform: uppercase; }
+          td.num, th.num { text-align: right; white-space: nowrap; }
+          .status { font-weight: 700; }
+          .empty { margin-top: 8px; padding: 16px; border: 1px solid #d8dde6; text-align: center; color: #596273; }
+          .note { color: #596273; font-size: 10.5px; }
+        </style>
+      </head>
+      <body>
+        <section>
+          <div class="top">
+            <div>
+              <h1>Öğrenci Hesap Ekstresi</h1>
+              <p class="muted">Taksit planı ve tahsilat özeti</p>
+            </div>
+            <div class="date">
+              <span class="muted">Düzenleme tarihi</span><br>
+              <strong>${escapeHtml(report.generatedAt)}</strong>
+            </div>
+          </div>
+
+          <div class="student">
+            <div class="box"><span>Öğrenci</span><strong>${escapeHtml(student.name)}</strong></div>
+            <div class="box"><span>Veli iletişim</span><strong>${escapeHtml(contact.join(" / ") || "-")}</strong></div>
+          </div>
+
+          <div class="summary">
+            <div class="box"><span>Toplam borç</span><strong>${currency(totals.total)}</strong></div>
+            <div class="box"><span>Toplam ödenen</span><strong>${currency(totals.paid)}</strong></div>
+            <div class="box"><span>Kalan bakiye</span><strong>${currency(totals.remaining)}</strong></div>
+          </div>
+
+          <h2>Taksit planı</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Dönem</th>
+                <th>Tür</th>
+                <th class="num">Taksit</th>
+                <th class="num">Ödenen</th>
+                <th class="num">Kalan</th>
+                <th>Durum</th>
+                <th>Ödeme bilgisi</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${installments
+                .map(
+                  (item) => `
+                  <tr>
+                    <td>${escapeHtml(item.period)}</td>
+                    <td>${escapeHtml(item.type)}</td>
+                    <td class="num">${currency(item.amount)}</td>
+                    <td class="num">${currency(item.paid)}</td>
+                    <td class="num">${currency(item.remaining)}</td>
+                    <td class="status">${escapeHtml(item.status)}</td>
+                    <td>
+                      ${escapeHtml([item.paidAt, item.method].filter(Boolean).join(" · ") || "-")}
+                      ${item.note ? `<div class="note">${escapeHtml(item.note)}</div>` : ""}
+                    </td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+
+          <h2>Tahsilat geçmişi</h2>
+          ${
+            receipts.length
+              ? `<table>
+                  <thead>
+                    <tr>
+                      <th>Makbuz</th>
+                      <th>Tarih</th>
+                      <th>Dönem</th>
+                      <th class="num">Tutar</th>
+                      <th>Yöntem</th>
+                      <th>Not</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${receipts
+                      .map(
+                        (receipt) => `
+                        <tr>
+                          <td>${escapeHtml(receipt.number)}</td>
+                          <td>${escapeHtml(receipt.date)}</td>
+                          <td>${escapeHtml(receipt.period)}</td>
+                          <td class="num">${currency(receipt.amount)}</td>
+                          <td>${escapeHtml(receipt.method || "-")}</td>
+                          <td>${escapeHtml(receipt.note || "-")}</td>
+                        </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>`
+              : `<div class="empty">Bu öğrenci için tahsilat kaydı bulunmuyor.</div>`
+          }
+        </section>
+      </body>
+    </html>
+  `;
+}
+
+async function exportStudentStatementPdf() {
+  const student = state.students.find((item) => item.id === els.paymentStudentFilter.value);
+  if (!student) {
+    await window.tahsilatApi.notify({
+      type: "info",
+      title: "Öğrenci seçin",
+      message: "Ekstre almak için Ödeme Takibi ekranında tek bir öğrenci seçin.",
+    });
+    return;
+  }
+
+  const report = studentStatementPayload(student);
+  const result = await window.tahsilatApi.saveStudentStatementPdf({
+    html: studentStatementHtml(report),
+    fileName: `ogrenci-ekstre-${fileSafeName(student.name).toLocaleLowerCase("tr-TR")}.pdf`,
+  });
+  if (result?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "Ekstre kaydedilemedi",
+      message: "Öğrenci ekstresi PDF'i oluşturulurken hata oluştu.",
+      detail: result.error,
+    });
+  }
+}
+
 function dailyReportPayload() {
   const date = selectedDailyDate();
   const rows = getDailyRows();
@@ -1797,6 +2004,7 @@ document.querySelector("#cancelPaymentBtn").addEventListener("click", () => els.
 document.querySelector("#closeBulkPaymentModal").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => els.bulkPaymentModal.close());
 document.querySelector("#exportBtn").addEventListener("click", exportData);
+els.studentStatementPdfBtn.addEventListener("click", exportStudentStatementPdf);
 document.querySelector("#dailyPdfBtn").addEventListener("click", exportDailyPdf);
 document.querySelector("#dailyExcelBtn").addEventListener("click", exportDailyExcel);
 els.closeDayBtn.addEventListener("click", runAction(() => changeDayClosed(true), { write: true }));

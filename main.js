@@ -326,6 +326,41 @@ handle("receipt:save-pdf", async (event, { html, fileName }) => {
   }
 });
 
+handle("student:save-statement-pdf", async (event, { html, fileName }) => {
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showSaveDialog(parent, {
+    title: "Öğrenci ekstresini PDF olarak kaydet",
+    defaultPath: fileName,
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+
+  if (result.canceled || !result.filePath) return { canceled: true };
+
+  const pdfWindow = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      offscreen: true,
+      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
+    },
+  });
+
+  try {
+    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    const data = await pdfWindow.webContents.printToPDF({
+      printBackground: true,
+      pageSize: "A4",
+      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+      preferCSSPageSize: true,
+    });
+    await fs.writeFile(result.filePath, data);
+    return { canceled: false, filePath: result.filePath };
+  } catch (error) {
+    return { canceled: false, error: error.message };
+  } finally {
+    pdfWindow.destroy();
+  }
+});
+
 handle("daily:save-pdf", async (event, { html, fileName }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showSaveDialog(parent, {

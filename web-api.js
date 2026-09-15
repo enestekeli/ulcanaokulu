@@ -249,6 +249,15 @@
       }
     },
 
+    async saveStudentStatementPdf({ html, fileName }) {
+      try {
+        openPrintWindow(html, fileName);
+        return { canceled: false, filePath: "Tarayıcı yazdırma penceresi" };
+      } catch (error) {
+        return { canceled: false, error: error.message };
+      }
+    },
+
     async saveDailyPdf({ html, fileName }) {
       try {
         openPrintWindow(html, fileName);

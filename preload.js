@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("tahsilatApi", {
   saveReceiptPdf: (payload) => ipcRenderer.invoke("receipt:save-pdf", payload),
+  saveStudentStatementPdf: (payload) => ipcRenderer.invoke("student:save-statement-pdf", payload),
   saveDailyPdf: (payload) => ipcRenderer.invoke("daily:save-pdf", payload),
   saveDailyExcel: (payload) => ipcRenderer.invoke("daily:save-excel", payload),
   saveFile: (payload) => ipcRenderer.invoke("file:save", payload),
