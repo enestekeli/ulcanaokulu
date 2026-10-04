@@ -192,7 +192,7 @@ t("makbuzda tahsilati kaydeden personel etiketi (profiles) turetiliyor", () => {
   assert.equal(ikinci.createdByName, "", "profili gorunmeyen kullanici icin etiket bos kalmali");
 
   const labels = mapper.staffLabels(rows.profiles);
-  assert.equal(labels.get(U1), "admin");
+  assert.equal(labels.get(U1), "kurum", "admin rolu kurum olarak gorunmeli");
   assert.equal(labels.get(U3), "personel2", "ayni etiket tekrar edince sira numarasi eklenmeli");
   assert.equal(mapper.fromDatabase(tables(), core).receipts.length, 0, "profiles verilmeyince de calismali");
 });

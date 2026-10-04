@@ -37,6 +37,7 @@ const DataMapper = (() => {
   }
 
   // Odemeyi kaydeden personelin ekran etiketi (yalnizca ofis gorur).
+  //   admin rolu her zaman:           "kurum"
   //   full_name e-posta ise @ oncesi: "personel@okul.com" -> "personel"
   //   full_name bos ise rol:           "personel"
   //   ayni etiket tekrar ederse kayit sirasina gore 2, 3... eklenir:
@@ -53,7 +54,9 @@ const DataMapper = (() => {
       );
     for (const profile of ordered) {
       const raw = String(profile.full_name || "").trim();
-      const base = (raw.includes("@") ? raw.split("@")[0].trim() : raw) || String(profile.role || "personel");
+      const base = profile.role === "admin"
+        ? "kurum"
+        : (raw.includes("@") ? raw.split("@")[0].trim() : raw) || String(profile.role || "personel");
       const n = (counts.get(base) || 0) + 1;
       counts.set(base, n);
       labels.set(profile.id, n > 1 ? `${base}${n}` : base);
