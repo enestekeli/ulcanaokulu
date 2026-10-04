@@ -27,7 +27,15 @@ function send(res, status, headers, body) {
 }
 
 function resolvePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split("?")[0]);
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split("?")[0]);
+  } catch {
+    // Bozuk yüzde kodlaması (ör. "%E0%A4%A") sunucuyu düşürmemeli.
+    return null;
+  }
+  // %00 gibi null bayt fs.stat'ı senkron hatayla düşürür.
+  if (decoded.includes("\0")) return null;
   const relative = decoded === "/" ? "index.html" : decoded.replace(/^\/+/, "");
   const target = path.resolve(root, relative);
   if (!target.startsWith(root + path.sep) && target !== root) return null;

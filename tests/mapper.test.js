@@ -163,6 +163,40 @@ t("iptal edilen odeme ne bakiyeye ne makbuz listesine giriyor", () => {
   assert.equal(receipts[0].number, "MKB-2026-0002");
 });
 
+t("makbuzda tahsilati kaydeden personel etiketi (profiles) turetiliyor", () => {
+  const U1 = "dddddddd-0000-4000-8000-000000000001";
+  const U2 = "dddddddd-0000-4000-8000-000000000002";
+  const U3 = "dddddddd-0000-4000-8000-000000000003";
+  const rows = tables({
+    payments: [
+      { id: P1, student_id: S1, receipt_no: "MKB-2026-0001", amount: 10000, method: "Nakit", note: "",
+        paid_on: "2026-09-01", voided_at: null, created_at: "2026-09-01T10:00:00Z", created_by: U2 },
+      { id: P2, student_id: S1, receipt_no: "MKB-2026-0002", amount: 5000, method: "Havale/EFT", note: "",
+        paid_on: "2026-09-02", voided_at: null, created_at: "2026-09-02T10:00:00Z", created_by: "bilinmeyen" },
+    ],
+    paymentLines: [
+      { id: "l1", payment_id: P1, installment_id: I1, amount: 10000 },
+      { id: "l2", payment_id: P2, installment_id: I1, amount: 5000 },
+    ],
+    profiles: [
+      { id: U1, full_name: "admin@okul.com", role: "admin", created_at: "2026-09-04T15:15:00Z" },
+      { id: U2, full_name: "personel@okul.com", role: "personel", created_at: "2026-09-04T15:16:00Z" },
+      { id: U3, full_name: "", role: "personel", created_at: "2026-09-04T15:17:00Z" },
+    ],
+  });
+  const { receipts } = mapper.fromDatabase(rows, core);
+  const ilk = receipts.find((r) => r.number === "MKB-2026-0001");
+  const ikinci = receipts.find((r) => r.number === "MKB-2026-0002");
+  assert.equal(ilk.createdBy, U2);
+  assert.equal(ilk.createdByName, "personel", "e-postanin @ oncesi etiket olmali");
+  assert.equal(ikinci.createdByName, "", "profili gorunmeyen kullanici icin etiket bos kalmali");
+
+  const labels = mapper.staffLabels(rows.profiles);
+  assert.equal(labels.get(U1), "admin");
+  assert.equal(labels.get(U3), "personel2", "ayni etiket tekrar edince sira numarasi eklenmeli");
+  assert.equal(mapper.fromDatabase(tables(), core).receipts.length, 0, "profiles verilmeyince de calismali");
+});
+
 t("arsivlenen ogrenci listeye girmiyor", () => {
   const rows = tables();
   rows.students.push({ ...rows.students[0], id: S2, name: "Silinmis", archived_at: "2026-01-01T00:00:00Z" });

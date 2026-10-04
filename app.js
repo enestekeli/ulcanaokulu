@@ -114,6 +114,7 @@ let stopLiveSync = null;
 let livePollTimer = null;
 let gateRetryTimer = null;
 let refreshInFlight = false;
+let refreshFailures = 0;
 let pendingRemoteRefresh = false;
 let writeBusy = false;
 let uiGeneration = 0;
@@ -131,7 +132,14 @@ function runAction(action, { write = false } = {}) {
   return async (event) => {
     event?.preventDefault();
     if (write && writeBusy) return;
-    const button = event?.currentTarget?.matches("button") ? event.currentTarget : event?.currentTarget?.querySelector("button[type='submit']");
+    // Delege edilmiş tıklamalarda currentTarget body olur; o durumda sayfadaki ilk
+    // submit butonu (giriş butonu) yerine tıklanan butonun kendisi kilitlenmeli.
+    const origin = event?.currentTarget;
+    const button = origin?.matches?.("button")
+      ? origin
+      : origin?.matches?.("form")
+        ? origin.querySelector("button[type='submit']")
+        : event?.target?.closest?.("button") || null;
     const wasDisabled = button?.disabled;
     if (button) button.disabled = true;
     if (write) writeBusy = true;
@@ -573,6 +581,8 @@ function renderInstallments() {
                 ? `<b>${open.length}</b> açık · <b>${currency(openSum)}</b>`
                 : `${group.items.length} taksit · tamamı tahsil edildi`
             }</div>
+            <button class="small-button group-pdf" type="button" data-action="unpaid-month-pdf" data-key="${group.key}"
+              title="${escapeHtml(group.month)} ${group.year} ödenmeyen taksit listesini PDF al">Ödenmeyen PDF</button>
           </summary>
           ${body}
         </details>`;
@@ -823,7 +833,11 @@ function renderReceipts() {
             receipt.period || `${receipt.month} ${String(receipt.dueYear ?? "")}`
           )}</div></div>
           <div class="cell right"><div class="value">${currency(receipt.amount)}</div></div>
-          <div class="cell"><div class="value muted">${escapeHtml(receipt.method || "—")}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(receipt.method || "—")}${
+            state.role === "admin" && receipt.createdByName
+              ? ` · <span class="staff-tag" title="Tahsilatı kaydeden kullanıcı">${escapeHtml(receipt.createdByName)}</span>`
+              : ""
+          }</div></div>
           <div class="cell right"><div class="value muted">${escapeHtml(receipt.date)}</div></div>
           <div class="cell right">
             <div class="row-actions">
@@ -1717,6 +1731,186 @@ function dailyReportHtml(report) {
   `;
 }
 
+// Aylık ödenmeyen listesi: seçilen vade ayında tamamı ödenmemiş taksitler,
+// ekrandaki öğrenci filtresinden bağımsız olarak tüm öğrenciler için.
+function unpaidMonthPayload(key) {
+  const monthIndex = ((key % 12) + 12) % 12;
+  const year = Math.floor(key / 12);
+  const rows = [];
+
+  state.students.forEach((student) => {
+    (student.installments || []).forEach((item) => {
+      if (Number(item.dueYear) * 12 + Number(item.monthIndex) !== key) return;
+      const status = installmentStatus(item);
+      if (status === "paid") return;
+      rows.push({
+        studentName: student.name,
+        motherName: student.motherName || "",
+        motherPhone: student.motherPhone || "",
+        fatherName: student.fatherName || "",
+        fatherPhone: student.fatherPhone || "",
+        kind: installmentKind(item),
+        type: installmentTypeLabel(item),
+        amount: Number(item.amount || 0),
+        paid: Number(item.paidAmount || 0),
+        remaining: installmentRemaining(item),
+        status: statusLabel(status),
+        overdue: status === "overdue",
+      });
+    });
+  });
+
+  rows.sort(
+    (a, b) =>
+      a.studentName.localeCompare(b.studentName, "tr-TR") ||
+      Number(a.kind === "stationery") - Number(b.kind === "stationery")
+  );
+
+  const totals = rows.reduce(
+    (acc, row) => {
+      acc.count += 1;
+      acc.amount += row.amount;
+      acc.paid += row.paid;
+      acc.remaining += row.remaining;
+      if (row.overdue) acc.overdue += 1;
+      acc.studentNames.add(row.studentName);
+      return acc;
+    },
+    { count: 0, amount: 0, paid: 0, remaining: 0, overdue: 0, studentNames: new Set() }
+  );
+
+  return {
+    key,
+    monthLabel: `${monthNames[monthIndex]} ${year}`,
+    fileKey: `${year}-${String(monthIndex + 1).padStart(2, "0")}`,
+    generatedAt: localDateLabel(new Date()),
+    rows,
+    totals: { ...totals, students: totals.studentNames.size, studentNames: undefined },
+  };
+}
+
+function unpaidMonthHtml(report) {
+  return `
+    <!doctype html>
+    <html lang="tr">
+      <head>
+        <meta charset="UTF-8">
+        <title>Ödenmeyen Taksitler ${escapeHtml(report.monthLabel)}</title>
+        <style>
+          @page { size: A4; margin: 14mm; }
+          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
+          h1 { margin: 0; font-size: 26px; letter-spacing: 0; }
+          .muted { color: #596273; }
+          .top { display: flex; justify-content: space-between; gap: 20px; border-bottom: 2px solid #151922; padding-bottom: 18px; }
+          .date { text-align: right; font-size: 13px; }
+          .date strong { display: block; font-size: 18px; }
+          .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 20px 0; }
+          .box { border: 1px solid #d8dde6; padding: 10px; }
+          .box span { display: block; color: #596273; font-size: 11px; margin-bottom: 5px; }
+          .box strong { font-size: 16px; }
+          table { width: 100%; border-collapse: collapse; margin-top: 12px; page-break-inside: auto; }
+          tr { page-break-inside: avoid; page-break-after: auto; }
+          th, td { border-bottom: 1px solid #d8dde6; padding: 8px 6px; text-align: left; font-size: 11.5px; vertical-align: top; }
+          th { color: #596273; font-size: 10px; text-transform: uppercase; }
+          td.num, th.num { text-align: right; white-space: nowrap; }
+          .late { color: #b42318; font-weight: 700; }
+          .sub { color: #596273; font-size: 10.5px; }
+          tfoot td { font-weight: 700; border-top: 2px solid #151922; border-bottom: 0; }
+          .empty { margin-top: 28px; padding: 24px; border: 1px solid #d8dde6; text-align: center; color: #596273; }
+        </style>
+      </head>
+      <body>
+        <section>
+          <div class="top">
+            <div>
+              <h1>Ödenmeyen Taksit Listesi</h1>
+              <p class="muted">${escapeHtml(report.monthLabel)} vadeli, tahsilatı tamamlanmamış taksitler · Düzenleme: ${escapeHtml(report.generatedAt)}</p>
+            </div>
+            <div class="date"><span class="muted">Vade ayı</span><strong>${escapeHtml(report.monthLabel)}</strong></div>
+          </div>
+          <div class="summary">
+            <div class="box"><span>Açık taksit</span><strong>${report.totals.count}</strong></div>
+            <div class="box"><span>Öğrenci</span><strong>${report.totals.students}</strong></div>
+            <div class="box"><span>Toplam kalan</span><strong>${currency(report.totals.remaining)}</strong></div>
+            <div class="box"><span>Geciken</span><strong>${report.totals.overdue}</strong></div>
+          </div>
+          ${
+            report.rows.length
+              ? `<table>
+                  <thead>
+                    <tr>
+                      <th>Öğrenci</th>
+                      <th>Veli</th>
+                      <th>Tür</th>
+                      <th class="num">Taksit</th>
+                      <th class="num">Ödenen</th>
+                      <th class="num">Kalan</th>
+                      <th>Durum</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${report.rows
+                      .map((row) => {
+                        const contact = [
+                          row.motherName || row.motherPhone ? [row.motherName, row.motherPhone].filter(Boolean).join(" ") : "",
+                          row.fatherName || row.fatherPhone ? [row.fatherName, row.fatherPhone].filter(Boolean).join(" ") : "",
+                        ].filter(Boolean);
+                        return `
+                        <tr>
+                          <td>${escapeHtml(row.studentName)}</td>
+                          <td>${contact.length ? contact.map((line) => `<div class="sub">${escapeHtml(line)}</div>`).join("") : "-"}</td>
+                          <td>${escapeHtml(row.type)}</td>
+                          <td class="num">${currency(row.amount)}</td>
+                          <td class="num">${currency(row.paid)}</td>
+                          <td class="num">${currency(row.remaining)}</td>
+                          <td class="${row.overdue ? "late" : ""}">${escapeHtml(row.status)}</td>
+                        </tr>`;
+                      })
+                      .join("")}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colspan="3">Toplam · ${report.totals.count} taksit, ${report.totals.students} öğrenci</td>
+                      <td class="num">${currency(report.totals.amount)}</td>
+                      <td class="num">${currency(report.totals.paid)}</td>
+                      <td class="num">${currency(report.totals.remaining)}</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>`
+              : `<div class="empty">Bu ay için ödenmeyen taksit bulunmuyor.</div>`
+          }
+        </section>
+      </body>
+    </html>
+  `;
+}
+
+async function exportUnpaidMonthPdf(key) {
+  if (!Number.isFinite(key)) return;
+  const report = unpaidMonthPayload(key);
+  if (!report.rows.length) {
+    await window.tahsilatApi.notify({
+      type: "info",
+      title: "Ödenmeyen taksit yok",
+      message: `${report.monthLabel} vadeli tüm taksitler tahsil edilmiş.`,
+    });
+    return;
+  }
+  const result = await window.tahsilatApi.saveUnpaidMonthPdf({
+    html: unpaidMonthHtml(report),
+    fileName: `odenmeyen-taksitler-${report.fileKey}.pdf`,
+  });
+  if (result?.error) {
+    await window.tahsilatApi.notify({
+      type: "error",
+      title: "PDF kaydedilemedi",
+      message: "Ödenmeyen taksit listesi PDF'i oluşturulurken hata oluştu.",
+      detail: result.error,
+    });
+  }
+}
+
 async function exportDailyPdf() {
   const report = dailyReportPayload();
   const result = await window.tahsilatApi.saveDailyPdf({
@@ -1776,7 +1970,7 @@ async function exportData() {
   }).join(";")).join("\n");
   await window.tahsilatApi.saveFile({
     content: `\ufeff${csv}`,
-    fileName: `tahsilat-listesi-${new Date().toISOString().slice(0, 10)}.csv`,
+    fileName: `tahsilat-listesi-${localDateKey(new Date())}.csv`,
     title: "Excel listesini kaydet",
     filters: [{ name: "Excel CSV", extensions: ["csv"] }],
   });
@@ -1878,7 +2072,7 @@ async function importStudentExcel() {
 async function backupData() {
   const result = await window.tahsilatApi.saveFile({
     content: store.snapshot(),
-    fileName: `tahsilat-yedek-${new Date().toISOString().slice(0, 10)}.json`,
+    fileName: `tahsilat-yedek-${localDateKey(new Date())}.json`,
     title: "Yedeği kaydet",
     filters: [{ name: "Tahsilat yedeği", extensions: ["json"] }],
   });
@@ -2073,6 +2267,11 @@ document.body.addEventListener("click", (event) => {
   if (target.dataset.action === "pdf-receipt") {
     saveReceiptPdf(target.dataset.id);
   }
+  if (target.dataset.action === "unpaid-month-pdf") {
+    // Buton <summary> içinde; varsayılan davranış ay grubunu açıp kapatırdı.
+    event.preventDefault();
+    exportUnpaidMonthPdf(Number(target.dataset.key));
+  }
   if (target.dataset.action === "word-receipt") {
     saveReceiptWord(target.dataset.id);
   }
@@ -2135,7 +2334,7 @@ function updatePlanPreview() {
 
 document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
-  const modalOpen = [els.receiptEditModal, els.studentModal, els.paymentModal, els.monthsModal].some((dialog) => dialog.open);
+  const modalOpen = anyModalOpen();
 
   // "/" aramaya odaklanır, Escape arama kutusunu temizler.
   if (event.key === "/" && !typing && !modalOpen) {
@@ -2168,6 +2367,7 @@ async function refreshFromStore({ force = false } = {}) {
   try {
     const result = await store.load({ force });
     if (expected !== uiGeneration || writeBusy) return;
+    refreshFailures = 0;
     apply(result);
     if (result.changed) {
       render();
@@ -2176,6 +2376,15 @@ async function refreshFromStore({ force = false } = {}) {
     els.backupStatus.textContent = `Güncel · ${new Date().toLocaleTimeString("tr-TR")}`;
   } catch (error) {
     if (expected !== uiGeneration) return;
+    // Sunucunun açıkça kapattığı kapı (sistem kapalı, pasif kullanıcı, oturum
+    // bitti) hemen uygulanır. Tek bir ağ takılması ise 3 sn'de bir yenilenen
+    // ekranı hemen kapatıp açık formdaki girdiyi silmemeli; ikinci ardışık
+    // hatada engellenir.
+    if (!error.gate && ++refreshFailures < 2) {
+      els.backupStatus.textContent = "Bağlantı bekleniyor…";
+      return;
+    }
+    refreshFailures = 0;
     blockScreen(error.gate || { reason: "offline" });
   } finally {
     refreshInFlight = false;
@@ -2230,6 +2439,7 @@ async function startApp() {
 function clearScreen() {
   clearTimeout(gateRetryTimer);
   uiGeneration += 1;
+  refreshFailures = 0;
   stopSync();
   store.clearCache();
   els.appShell.hidden = true;

@@ -33,18 +33,21 @@
     printWindow.document.write(html);
     printWindow.document.close();
     printWindow.document.title = title || "Yazdır";
-    printWindow.addEventListener("load", () => {
-      printWindow.focus();
-      printWindow.print();
-    }, { once: true });
-    setTimeout(() => {
+    // print() tarayıcıda engelleyici çalışır; load ve zamanlayıcı yolunun ikisi
+    // de tetiklenirse ilk diyalog kapanınca ikincisi açılıyordu. Tek sefer.
+    let printed = false;
+    const printOnce = () => {
+      if (printed) return;
+      printed = true;
       try {
         printWindow.focus();
         printWindow.print();
       } catch {
         // Kullanıcı pencereyi kapattıysa ek işlem gerekmez.
       }
-    }, 300);
+    };
+    printWindow.addEventListener("load", printOnce, { once: true });
+    setTimeout(printOnce, 300);
   }
 
   function pickFile({ accept } = {}) {
@@ -53,10 +56,17 @@
       input.type = "file";
       input.accept = accept || "";
       input.style.display = "none";
-      input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+      // Dosya diyaloğu 1 sn'den uzun açık kalınca input DOM'dan kaldırılıyor ve
+      // bazı tarayıcılarda change olayı hiç gelmiyordu. Seçim bitince kaldır.
+      const finish = () => {
+        resolve(input.files?.[0] || null);
+        input.remove();
+      };
+      input.addEventListener("change", finish, { once: true });
+      // Diyalog iptal edilirse modern tarayıcılar "cancel" yollar; söz askıda kalmasın.
+      input.addEventListener("cancel", finish, { once: true });
       document.body.appendChild(input);
       input.click();
-      setTimeout(() => input.remove(), 1000);
     });
   }
 
@@ -72,6 +82,14 @@
     return value;
   }
 
+  // Başlık eşleşmesi büyük/küçük harf ve Türkçe karakter farkına takılmasın
+  // ("ÖĞRENCİ ADI", "Ogrenci adi" vb. da kabul edilir).
+  function isStudentNameHeader(value) {
+    const text = String(value ?? "").trim().normalize("NFD").replace(/[̀-ͯ]/g, "")
+      .replace(/ı/g, "i").replace(/İ/g, "I").toLowerCase().replace(/\s+/g, " ");
+    return text === "ogrenci adi";
+  }
+
   async function parseStudentExcel(file) {
     if (!window.ExcelJS?.Workbook) throw new Error("Excel kitaplığı yüklenemedi.");
     if (file.size > MAX_EXCEL_SIZE) throw new Error("Excel dosyası 20 MB'den küçük olmalı.");
@@ -84,7 +102,7 @@
     let headerNumber = 0;
     for (let i = 1; i <= Math.min(sheet.rowCount, 20); i += 1) {
       sheet.getRow(i).eachCell(cell => {
-        if (["Öğrenci Adı", "Ogrenci Adi"].includes(String(cellText(cell)).trim())) headerNumber ||= i;
+        if (isStudentNameHeader(cellText(cell))) headerNumber ||= i;
       });
     }
     if (!headerNumber) throw new Error("Öğrenci Adı başlığı bulunamadı.");
@@ -95,7 +113,8 @@
       if (!header) return;
       if (headers.includes(header)) throw new Error("Excel dosyasında aynı başlık birden fazla kez var.");
       if (col > 50) throw new Error("Excel dosyasında çok fazla sütun var.");
-      headers[col] = header;
+      // Gevşek eşleşen ad başlığı kanonik ada çevrilir (bkz. excel-worker.js).
+      headers[col] = isStudentNameHeader(header) ? "Öğrenci Adı" : header;
     });
 
     const rows = [];
@@ -259,6 +278,15 @@
     },
 
     async saveDailyPdf({ html, fileName }) {
+      try {
+        openPrintWindow(html, fileName);
+        return { canceled: false, filePath: "Tarayıcı yazdırma penceresi" };
+      } catch (error) {
+        return { canceled: false, error: error.message };
+      }
+    },
+
+    async saveUnpaidMonthPdf({ html, fileName }) {
       try {
         openPrintWindow(html, fileName);
         return { canceled: false, filePath: "Tarayıcı yazdırma penceresi" };

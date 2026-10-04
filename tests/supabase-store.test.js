@@ -4,7 +4,7 @@ const core = require('../app-core');
 const mapper = require('../data-mapper');
 const DataStore = require('../data-store');
 
-function fixture(handler) {
+function fixture(handler, extra = {}) {
   const calls = [];
   const client = {
     rpc(name, payload) {
@@ -12,6 +12,7 @@ function fixture(handler) {
       return { abortSignal: () => handler(name,payload) };
     },
     auth: { getSession: async () => ({data:{session:{user:{id:'test'}}}}), signOut: async () => ({}) },
+    ...extra,
   };
   const store = DataStore.createSupabaseStore({ core, mapper, supabaseLib:{createClient:()=>client}, config:{url:'https://example.test',anonKey:'test'} });
   return { store, calls };
@@ -131,4 +132,57 @@ test('live JSON restore cannot archive data',async () => {
   const {store,calls} = fixture(async()=>{throw new Error('must not call network');});
   await assert.rejects(()=>store.replaceAll({students:[]}),/JSON/);
   assert.equal(calls.length,0);
+});
+
+test('admin refresh reads profiles once per data change and labels receipts; personel never reads profiles',async () => {
+  const graph = { students:[{id:'s',name:'QA',total_fee:1000,version:1}],
+    installments:[{id:'i',student_id:'s',amount:1000,month_index:8,due_year:2026,type:'tuition'}],
+    payments:[{id:'p',student_id:'s',amount:800,method:'Nakit',paid_on:'2026-09-05',created_at:'2026-09-05T10:00:00Z',created_by:'u2'}],
+    paymentLines:[{payment_id:'p',installment_id:'i',amount:800}] };
+  let role = 'admin';
+  let selects = 0;
+  const from = table => ({ select: async () => { selects += 1; assert.equal(table,'profiles'); return { data:[
+    {id:'u1',full_name:'admin@okul.com',role:'admin',created_at:'2026-01-01T00:00:00Z'},
+    {id:'u2',full_name:'personel@okul.com',role:'personel',created_at:'2026-01-02T00:00:00Z'},
+  ] }; } });
+  const {store} = fixture(async (_name,p) => ({data:{ok:true,role,revision:'v1',...(p.p_revision ? {} : {rows:graph})}}), {from});
+  const first = await store.load();
+  assert.equal(first.receipts[0].createdByName,'personel');
+  await store.load();
+  assert.equal(selects,1,'degismeyen veride profiller yeniden okunmamali');
+  store.clearCache();
+  role = 'personel';
+  const second = await store.load();
+  assert.equal(selects,1,'personel profilleri hic okumamali');
+  assert.equal(second.receipts[0].createdByName,'');
+});
+
+test('profile read failure does not break admin refresh',async () => {
+  const graph = { students:[], installments:[], payments:[], paymentLines:[] };
+  const from = () => ({ select: async () => { throw new Error('rls'); } });
+  const {store} = fixture(async (_name,p) => ({data:{ok:true,role:'admin',revision:'v1',...(p.p_revision ? {} : {rows:graph})}}), {from});
+  const next = await store.load();
+  assert.equal(next.changed,true);
+  assert.deepEqual(next.receipts,[]);
+});
+
+test('profiles list from an admin session never reaches a later personel session',async () => {
+  const graph = { students:[{id:'s',name:'QA',total_fee:1000,version:1}],
+    installments:[{id:'i',student_id:'s',amount:1000,month_index:8,due_year:2026,type:'tuition'}],
+    payments:[{id:'p',student_id:'s',amount:800,method:'Nakit',paid_on:'2026-09-05',created_at:'2026-09-05T10:00:00Z',created_by:'u2'}],
+    paymentLines:[{payment_id:'p',installment_id:'i',amount:800}] };
+  let role = 'admin';
+  let release;
+  const from = () => ({ select: () => new Promise(done => { release = () => done({ data:[{id:'u2',full_name:'personel@okul.com',role:'personel',created_at:'2026-01-02T00:00:00Z'}] }); }) });
+  const {store} = fixture(async () => ({data:{ok:true,role,revision:'v1',rows:graph}}), {from});
+  const adminLoad = store.load();
+  await new Promise(done=>setImmediate(done));
+  store.clearCache();          // cikis
+  role = 'personel';           // personel girisi
+  const personelLoad = store.load();
+  release();                   // admin icin baslayan profil istegi gec donuyor
+  await assert.rejects(()=>adminLoad,/Oturum/);
+  const next = await personelLoad;
+  assert.equal(next.receipts[0].createdByName,'');
+  assert.ok(!store.snapshot().includes('"createdByName": "personel"'));
 });

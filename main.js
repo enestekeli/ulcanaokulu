@@ -130,8 +130,8 @@ function styleStudentTemplate(worksheet) {
     { width: 20 },
     { width: 18 },
     { width: 16, style: { numFmt: '#,##0 "TL"' } },
-    { width: 16 },
     { width: 16, style: { numFmt: '#,##0 "TL"' } },
+    { width: 16 },
     { width: 14 },
   ];
   worksheet.autoFilter = "A4:I4";
@@ -291,110 +291,49 @@ async function createDailyCollectionsWorkbook(filePath, report) {
   await workbook.xlsx.writeFile(filePath);
 }
 
-handle("receipt:save-pdf", async (event, { html, fileName }) => {
-  const parent = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showSaveDialog(parent, {
-    title: "Makbuzu PDF olarak kaydet",
-    defaultPath: fileName,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
-
-  if (result.canceled || !result.filePath) return { canceled: true };
-
-  const pdfWindow = new BrowserWindow({
-    show: false,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
-    },
-  });
-
-  try {
-    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    const data = await pdfWindow.webContents.printToPDF({
-      printBackground: true,
-      pageSize: "A4",
-      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
-      preferCSSPageSize: true,
+// Tum PDF kanallari ayni akisi izler: kaydet diyalogu -> gizli pencerede HTML
+// -> printToPDF -> dosya. Yalnizca diyalog basligi degisir.
+function pdfHandler(title) {
+  return async (event, { html, fileName }) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = await dialog.showSaveDialog(parent, {
+      title,
+      defaultPath: fileName,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
-    await fs.writeFile(result.filePath, data);
-    return { canceled: false, filePath: result.filePath };
-  } catch (error) {
-    return { canceled: false, error: error.message };
-  } finally {
-    pdfWindow.destroy();
-  }
-});
 
-handle("student:save-statement-pdf", async (event, { html, fileName }) => {
-  const parent = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showSaveDialog(parent, {
-    title: "Öğrenci ekstresini PDF olarak kaydet",
-    defaultPath: fileName,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
+    if (result.canceled || !result.filePath) return { canceled: true };
 
-  if (result.canceled || !result.filePath) return { canceled: true };
-
-  const pdfWindow = new BrowserWindow({
-    show: false,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
-    },
-  });
-
-  try {
-    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    const data = await pdfWindow.webContents.printToPDF({
-      printBackground: true,
-      pageSize: "A4",
-      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
-      preferCSSPageSize: true,
+    const pdfWindow = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        offscreen: true,
+        sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
+      },
     });
-    await fs.writeFile(result.filePath, data);
-    return { canceled: false, filePath: result.filePath };
-  } catch (error) {
-    return { canceled: false, error: error.message };
-  } finally {
-    pdfWindow.destroy();
-  }
-});
 
-handle("daily:save-pdf", async (event, { html, fileName }) => {
-  const parent = BrowserWindow.fromWebContents(event.sender);
-  const result = await dialog.showSaveDialog(parent, {
-    title: "Günlük tahsilatı PDF olarak kaydet",
-    defaultPath: fileName,
-    filters: [{ name: "PDF", extensions: ["pdf"] }],
-  });
+    try {
+      await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const data = await pdfWindow.webContents.printToPDF({
+        printBackground: true,
+        pageSize: "A4",
+        margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+        preferCSSPageSize: true,
+      });
+      await fs.writeFile(result.filePath, data);
+      return { canceled: false, filePath: result.filePath };
+    } catch (error) {
+      return { canceled: false, error: error.message };
+    } finally {
+      pdfWindow.destroy();
+    }
+  };
+}
 
-  if (result.canceled || !result.filePath) return { canceled: true };
-
-  const pdfWindow = new BrowserWindow({
-    show: false,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true, nodeIntegration: false, contextIsolation: true, javascript: false,
-    },
-  });
-
-  try {
-    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    const data = await pdfWindow.webContents.printToPDF({
-      printBackground: true,
-      pageSize: "A4",
-      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
-      preferCSSPageSize: true,
-    });
-    await fs.writeFile(result.filePath, data);
-    return { canceled: false, filePath: result.filePath };
-  } catch (error) {
-    return { canceled: false, error: error.message };
-  } finally {
-    pdfWindow.destroy();
-  }
-});
+handle("receipt:save-pdf", pdfHandler("Makbuzu PDF olarak kaydet"));
+handle("student:save-statement-pdf", pdfHandler("Öğrenci ekstresini PDF olarak kaydet"));
+handle("daily:save-pdf", pdfHandler("Günlük tahsilatı PDF olarak kaydet"));
+handle("unpaid:save-pdf", pdfHandler("Aylık ödenmeyen taksit listesini PDF olarak kaydet"));
 
 handle("daily:save-excel", async (event, report) => {
   const parent = BrowserWindow.fromWebContents(event.sender);

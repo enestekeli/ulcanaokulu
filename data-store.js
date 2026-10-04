@@ -253,6 +253,7 @@ const DataStore = (() => {
     });
 
     let cached = { students: [], receipts: [], dayClosures: [] };
+    let profiles = [];
     let revision = null;
     let generation = 0;
     let queue = Promise.resolve();
@@ -273,6 +274,7 @@ const DataStore = (() => {
       generation += 1;
       revision = null;
       cached = { students: [], receipts: [], dayClosures: [] };
+      profiles = [];
       pendingRequests.clear();
       activeRequests.forEach(controller => controller.abort());
     }
@@ -329,6 +331,29 @@ const DataStore = (() => {
       return rpc("sync_state", { p_data: false });
     }
 
+    // Makbuzdaki "kim aldi" etiketi icin profiller. RLS: admin okulundaki tum
+    // profilleri, personel yalnizca kendini gorur. Etiket bilgi amacli; okuma
+    // basarisiz olursa veri yuklemesi durmaz, son bilinen liste kullanilir.
+    async function loadProfiles() {
+      if (typeof client.from !== "function") return profiles;
+      // clearCache() bu istegi de iptal edebilsin; takilan istek kuyrugu kilitlemesin.
+      const controller = new AbortController();
+      activeRequests.add(controller);
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        let query = client.from("profiles").select("id, full_name, role, created_at");
+        if (typeof query?.abortSignal === "function") query = query.abortSignal(controller.signal);
+        const { data, error } = await query;
+        if (error || !Array.isArray(data)) return profiles;
+        return data;
+      } catch {
+        return profiles;
+      } finally {
+        clearTimeout(timer);
+        activeRequests.delete(controller);
+      }
+    }
+
     async function loadRows({ force = false } = {}) {
       const expected = generation;
       const gate = await rpc("sync_state", { p_revision: force ? null : revision });
@@ -340,7 +365,12 @@ const DataStore = (() => {
         throw error;
       }
       if (gate.rows) {
-        cached = { ...db.fromDatabase(gate.rows, api), dayClosures: gate.rows.dayClosures || [] };
+        // Liste yalnizca oturum hala gecerliyse yazilir; admin olmayan rol icin
+        // her zaman bosaltilir (rol dusurulmesi / cikis-giris yarisi).
+        const nextProfiles = gate.role === "admin" ? await loadProfiles() : [];
+        if (expected !== generation) throw new Error("Oturum kapandı.");
+        profiles = nextProfiles;
+        cached = { ...db.fromDatabase({ ...gate.rows, profiles }, api), dayClosures: gate.rows.dayClosures || [] };
         revision = gate.revision;
       }
       return state({ changed: Boolean(gate.rows), role: gate.role, businessDate: gate.businessDate });

@@ -1159,6 +1159,17 @@ tr.is-overdue td:first-child {
   font-weight: 600;
 }
 
+.group-head .group-pdf {
+  flex: none;
+  margin-left: 4px;
+}
+
+/* Makbuzda tahsilatı kaydeden kullanıcı (yalnızca admin görür). */
+.staff-tag {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
 .month-group.late .group-head h3 {
   color: var(--bad);
 }
@@ -1904,6 +1915,18 @@ fieldset:last-of-type .form-grid {
 @media (max-width: 560px) {
   :root {
     font-size: 13px;
+  }
+
+  .group-head {
+    flex-wrap: wrap;
+  }
+
+  .group-head .rule {
+    display: none;
+  }
+
+  .group-head .group-pdf {
+    margin-left: auto;
   }
 
   h1 {

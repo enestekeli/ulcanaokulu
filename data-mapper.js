@@ -36,6 +36,31 @@ const DataMapper = (() => {
     return value === "stationery" ? "stationery" : "tuition";
   }
 
+  // Odemeyi kaydeden personelin ekran etiketi (yalnizca ofis gorur).
+  //   full_name e-posta ise @ oncesi: "personel@okul.com" -> "personel"
+  //   full_name bos ise rol:           "personel"
+  //   ayni etiket tekrar ederse kayit sirasina gore 2, 3... eklenir:
+  //                                    "personel", "personel2"
+  function staffLabels(profiles = []) {
+    const labels = new Map();
+    const counts = new Map();
+    const ordered = (profiles || [])
+      .filter((profile) => profile && profile.id)
+      .sort(
+        (a, b) =>
+          String(a.created_at || "").localeCompare(String(b.created_at || "")) ||
+          String(a.id).localeCompare(String(b.id))
+      );
+    for (const profile of ordered) {
+      const raw = String(profile.full_name || "").trim();
+      const base = (raw.includes("@") ? raw.split("@")[0].trim() : raw) || String(profile.role || "personel");
+      const n = (counts.get(base) || 0) + 1;
+      counts.set(base, n);
+      labels.set(profile.id, n > 1 ? `${base}${n}` : base);
+    }
+    return labels;
+  }
+
   // -------------------------------------------------------------- DB -> app
   //
   // Beklenen girdi (Supabase'den geldigi haliyle):
@@ -43,8 +68,11 @@ const DataMapper = (() => {
   //   installments    public.installments satirlari (amount yeterli)
   //   payments        public.payments satirlari (iptal edilenler dahil)
   //   paymentLines    public.payment_lines satirlari
-  function fromDatabase({ students = [], installments = [], payments = [], paymentLines = [] } = {}, core) {
+  //   profiles        public.profiles satirlari (RLS: admin tumunu, personel
+  //                   yalnizca kendini gorur; makbuzda "kim aldi" etiketi icin)
+  function fromDatabase({ students = [], installments = [], payments = [], paymentLines = [], profiles = [] } = {}, core) {
     const api = resolveCore(core);
+    const staffByUser = staffLabels(profiles);
 
     // Iptal edilen odemeler ne bakiyeye ne makbuz listesine girer.
     const livePayments = payments.filter((row) => !row.voided_at);
@@ -139,6 +167,8 @@ const DataMapper = (() => {
           method: payment.method || "",
           note: payment.note || "",
           date: api.localDateLabel(payment.paid_on),
+          createdBy: payment.created_by || null,
+          createdByName: staffByUser.get(payment.created_by) || "",
           lineItems: lines.map(({ line, item }) => ({
             installmentId: item.id,
             month: item.month,
@@ -229,7 +259,7 @@ const DataMapper = (() => {
     };
   }
 
-  return { fromDatabase, toStudentRow, toInstallmentRows, toPaymentPayload, sortInstallments, dueKey };
+  return { fromDatabase, toStudentRow, toInstallmentRows, toPaymentPayload, sortInstallments, dueKey, staffLabels };
 })();
 
 if (typeof window !== "undefined") {

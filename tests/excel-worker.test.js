@@ -37,3 +37,22 @@ test('Excel worker reads 101 rows and stationery without blocking the caller', a
     assert.ok((await read(filePath)).error);
   } finally { await fs.unlink(filePath).catch(()=>{}); await fs.rmdir(dir); }
 });
+
+test('all-caps "ÖĞRENCİ ADI" header is detected and its names are read', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(),'ulc-worker-caps-'));
+  const filePath = path.join(dir,'caps.xlsx');
+  try {
+    for (const header of ['ÖĞRENCİ ADI','OGRENCI ADI','öğrenci adı']) {
+      const book = new ExcelJS.Workbook();
+      const sheet = book.addWorksheet('Students');
+      sheet.addRow([header,...core.studentImportHeaders.slice(1)]);
+      sheet.addRow(['Mina Kaya','Anne','0532','Baba','0533',12000,0,'Eylül',3]);
+      await book.xlsx.writeFile(filePath);
+      const result = await read(filePath);
+      assert.equal(result.error,undefined,header);
+      const normalized = core.normalizeStudentImportRows(result.rows,2026);
+      assert.deepEqual(normalized.errors,[],header);
+      assert.equal(normalized.students[0]?.name,'Mina Kaya',header);
+    }
+  } finally { await fs.unlink(filePath).catch(()=>{}); await fs.rmdir(dir); }
+});

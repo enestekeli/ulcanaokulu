@@ -13,6 +13,14 @@ function cellText(cell) {
   return value;
 }
 
+
+// Başlık eşleşmesi büyük/küçük harf ve Türkçe karakter farkına takılmasın
+// ("ÖĞRENCİ ADI", "Ogrenci adi" vb. da kabul edilir).
+function isStudentNameHeader(value) {
+  const text = String(value ?? "").trim().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/ı/g, "i").replace(/İ/g, "I").toLowerCase().replace(/\s+/g, " ");
+  return text === "ogrenci adi";
+}
 (async () => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(workerData.filePath);
@@ -21,7 +29,7 @@ function cellText(cell) {
   let headerNumber = 0;
   for (let i = 1; i <= Math.min(sheet.rowCount, 20); i += 1) {
     sheet.getRow(i).eachCell(cell => {
-      if (["Öğrenci Adı", "Ogrenci Adi"].includes(String(cellText(cell)).trim())) headerNumber ||= i;
+      if (isStudentNameHeader(cellText(cell))) headerNumber ||= i;
     });
   }
   if (!headerNumber) throw new Error("Öğrenci Adı başlığı bulunamadı.");
@@ -31,7 +39,9 @@ function cellText(cell) {
     if (!header) return;
     if (headers.includes(header)) throw new Error("Excel dosyasında aynı başlık birden fazla kez var.");
     if (col > 50) throw new Error("Excel dosyasında çok fazla sütun var.");
-    headers[col] = header;
+    // Gevşek eşleşen ad başlığı ("ÖĞRENCİ ADI" vb.) kanonik ada çevrilir; aksi
+    // halde app-core'daki tr-TR küçük harf eşlemesi (I -> ı) satırı bulamıyordu.
+    headers[col] = isStudentNameHeader(header) ? "Öğrenci Adı" : header;
   });
   const rows = [];
   sheet.eachRow((row, rowNumber) => {
