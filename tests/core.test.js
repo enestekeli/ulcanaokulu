@@ -93,8 +93,45 @@ test("tek odeme kismi tutari tek ayda tutup kalan bakiyeyi acik aylara boler", (
   rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
 
   assert.equal(student.installments[0].paidAmount, 1000);
+  assert.equal(student.installments[0].amount, 1000, "odeme alinan ay odenen tutarla kapanmali");
+  assert.equal(installmentStatus(student.installments[0]), "paid");
   assert.equal(student.installments.reduce((sum, item) => sum + item.amount, 0), 70000);
   assert.equal(studentTotals(student).remaining, 69000);
+  assert.deepEqual(student.installments.slice(1).map((item) => item.amount), [11500, 11500, 11500, 11500, 11500, 11500]);
+});
+
+test("10.000'lik aya 9.000 odenince ay kapanir, eksik 1.000 sonraki aylara bolunur", () => {
+  const student = { totalFee: 100000, installments: buildInstallments(100000, 8, 10, 2026) };
+  student.installments[0].paidAmount = 9000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
+
+  assert.equal(student.installments[0].amount, 9000, "Eylul 18.100'e sismemeli");
+  assert.equal(installmentRemaining(student.installments[0]), 0);
+  assert.deepEqual(student.installments.slice(1).map((item) => item.amount), [10112, 10111, 10111, 10111, 10111, 10111, 10111, 10111, 10111]);
+  assert.equal(studentTotals(student).total, 100000);
+  assert.equal(studentTotals(student).remaining, 91000);
+});
+
+test("son taksite eksik odeme yapilinca kalan kaybolmaz, ay acik kalir", () => {
+  const student = { totalFee: 30000, installments: buildInstallments(30000, 8, 3, 2026) };
+  student.installments[0].paidAmount = 10000;
+  student.installments[1].paidAmount = 10000;
+  student.installments[2].paidAmount = 9000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[2].id);
+
+  assert.equal(student.installments[2].amount, 10000);
+  assert.equal(installmentRemaining(student.installments[2]), 1000);
+  assert.equal(studentTotals(student).remaining, 1000);
+});
+
+test("aradaki ay odenmisse eksik kisim yalnizca sonraki acik aylara gider", () => {
+  const student = { totalFee: 40000, installments: buildInstallments(40000, 8, 4, 2026) };
+  student.installments[1].paidAmount = 10000; // Ekim onceden tam odenmis
+  student.installments[0].paidAmount = 7000;
+  rebalanceInstallmentsAfterPayment(student, student.installments[0].id);
+
+  assert.deepEqual(student.installments.map((item) => item.amount), [7000, 10000, 11500, 11500]);
+  assert.equal(studentTotals(student).total, 40000);
 });
 
 test("kirtasiye taksiti toplam alacaga dahil edilir", () => {

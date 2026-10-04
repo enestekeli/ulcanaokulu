@@ -1195,7 +1195,7 @@ function renderPaymentSummary(student, installment) {
       <div><span>Eğitim kalan</span><strong>${currency(categoryTotals.tuition.remaining)}</strong></div>
       <div><span>Kırtasiye kalan</span><strong>${currency(categoryTotals.stationery.remaining)}</strong></div>
     </div>
-    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Girilen tutar bu ödeme olarak yazılır; eğitim ödemelerinde eğitim kalanı açık aylara yeniden paylaştırılır.</p>
+    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Eğitim ödemelerinde ay, girilen tutarla kapanır; eksik veya fazla kısım sonraki açık aylara paylaştırılır.</p>
   `;
 }
 

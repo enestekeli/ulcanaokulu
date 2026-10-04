@@ -315,9 +315,23 @@ const AppCore = (() => {
       if (paidAmount > Number(item.amount || 0)) item.amount = paidAmount;
     });
 
-    const adjustable = installments
+    let adjustable = installments
       .slice(startIndex)
       .filter((item) => item.type !== "stationery" && Number(item.paidAmount || 0) < Number(item.amount || 0));
+
+    // Odeme alinan ay, odenen tutarla kapanir; eksik kalan kisim sonraki acik
+    // aylara bolunur (fazla odemenin simetrigi). Onceden bu ay da yeniden
+    // bolmeye katiliyor ve odenen tutarin ustune bir taksitlik pay daha
+    // aliyordu: 10.000'lik aya 9.000 odeyince ay 18.100 gorunuyordu.
+    // Sonrasinda acik ay yoksa eksik kisim kaybolmasin diye ay acik kalir.
+    const start = startInstallmentId ? installments.find((item) => item.id === startInstallmentId) : null;
+    if (start && start.type !== "stationery" && Number(start.paidAmount || 0) > 0) {
+      const later = adjustable.filter((item) => item !== start);
+      if (later.length && later.length < adjustable.length) {
+        start.amount = Number(start.paidAmount || 0);
+        adjustable = later;
+      }
+    }
     if (!adjustable.length) return;
 
     const adjustableSet = new Set(adjustable);
