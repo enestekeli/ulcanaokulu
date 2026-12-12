@@ -11,6 +11,7 @@ const {
   installmentStatus,
   studentStatus,
   installmentLabel,
+  parseLocalDate,
   localDateKey,
   localDateLabel,
   buildPaymentDistribution,
@@ -48,6 +49,7 @@ const els = {
   navOverdue: document.querySelector("#navOverdue"),
   navDaily: document.querySelector("#navDaily"),
   navReceipts: document.querySelector("#navReceipts"),
+  navPlaygroupCount: document.querySelector("#navPlaygroupCount"),
   periodLabel: document.querySelector("#periodLabel"),
   overdueFigure: document.querySelector("#overdueFigure"),
   collectionBar: document.querySelector("#collectionBar"),
@@ -283,6 +285,7 @@ function render() {
   }
   if (state.activeView === "daily") renderDailyCollections();
   if (state.activeView === "receipts") renderReceipts();
+  if (state.activeView === "playgroup") renderPlaygroup();
   applyPermissions();
 }
 
@@ -310,6 +313,10 @@ function renderMetrics() {
   els.navReceipts.textContent = state.receipts.length || "";
   els.navOverdue.textContent = totals.overdue || "";
   els.navDaily.textContent = getDailyRows(new Date()).length || "";
+  if (els.navPlaygroupCount) {
+    loadPlaygroupData();
+    els.navPlaygroupCount.textContent = playgroupState.students.length || "";
+  }
 
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
   els.collectionBar.style.width = `${ratio}%`;
@@ -336,8 +343,6 @@ function renderStudents() {
   });
 
   if (!rows.length) {
-    // Bos sonucun sebebi arama mi filtre mi? Ikisini ayirmazsak filtre bos
-    // dondugunde ekranda tirnak icinde bos bir arama metni gorunuyordu.
     const filterLabels = {
       overdue: "Geciken taksiti olan öğrenci yok.",
       open: "Borcu kalan öğrenci yok; hepsi tamamlanmış.",
@@ -471,8 +476,6 @@ function renderBulkStudentOptions() {
   els.bulkStudentId.value = payable.some((student) => student.id === previous) ? previous : payable[0]?.id || "";
 }
 
-// Taksitler vade ayına göre gruplanır: ofiste iş bu sırayla yürüyor,
-// "bu ay kim ödemedi" sorusu tek bakışta yanıtlanabilmeli.
 function renderInstallments() {
   const filter = els.paymentStudentFilter.value || "all";
   const openOnly = els.openOnlyFilter.checked;
@@ -515,9 +518,6 @@ function renderInstallments() {
   const now = new Date();
   const currentKey = now.getFullYear() * 12 + now.getMonth();
 
-  // Varsayılan: liste kısaysa (tek öğrenci filtresi gibi) hepsi açık, uzunsa
-  // hepsi kapalı — ekranda yalnızca ay dizini kalır. Kullanıcının açtığı/kapattığı
-  // aylar sonraki render'larda korunur, ödeme aldıktan sonra liste kapanmaz.
   if (!state.openMonths) {
     state.openMonths = new Set();
     if (totalRows <= 15) ordered.forEach((group) => state.openMonths.add(group.key));
@@ -711,9 +711,6 @@ function getDailyRows(date = selectedDailyDate()) {
   return state.receipts
     .filter((receipt) => localDateKey(receipt.date) === key)
     .map((receipt) => {
-      // Once id ile eslesir. Isim eslesmesi yalnizca studentId'siz eski
-      // makbuzlar icin yedek yol; ayni adli iki ogrenci varsa yanlis veliyi
-      // gosteriyordu.
       const student =
         (receipt.studentId && state.students.find((item) => item.id === receipt.studentId)) ||
         state.students.find((item) => item.name === receipt.studentName) ||
@@ -1059,7 +1056,6 @@ async function saveStudent(event) {
       .map((item) => [installmentEditorKey(item), item])
   );
 
-  // Ödeme yapılmış ayda yeni tutar, o aya kadar ödenen tutarın altındaysa hata ver.
   const belowPaidInstallment = editedInstallments.find((item) => {
     const prev = existingByKey.get(installmentEditorKey(item));
     const paid = Number(prev?.paidAmount ?? item.paidAmount ?? 0);
@@ -1115,7 +1111,6 @@ async function deleteStudent() {
   const student = state.students.find((item) => item.id === id);
   if (!student) return;
 
-  const totals = studentTotals(student);
   const approved = await window.tahsilatApi.confirm({
     title: "Öğrenci arşivlenecek",
     message: `${student.name} aktif listeden kaldırılsın mı?`,
@@ -1189,7 +1184,7 @@ function renderPaymentSummary(student, installment) {
   document.querySelector("#paymentInstallmentId").value = installment.id;
   const amountInput = document.querySelector("#paymentAmount");
   amountInput.value = remaining > 0 ? remaining.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : "";
-  amountInput.max = remaining;
+  amountInput.max = payableTotal;
   amountInput.setCustomValidity("");
   document.querySelector("#paymentMethod").value = "Nakit";
   document.querySelector("#paymentNote").value = "";
@@ -1208,9 +1203,10 @@ function renderPaymentSummary(student, installment) {
       <div><span>Eğitim kalan</span><strong>${currency(categoryTotals.tuition.remaining)}</strong></div>
       <div><span>Kırtasiye kalan</span><strong>${currency(categoryTotals.stationery.remaining)}</strong></div>
     </div>
-    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Taksit tutarı sabit kalır; eksik ödeme alındığında kalan tutar aynı ayda borç olarak görünür, sonraki aylara kaymaz.</p>
+    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Eksik ödeme aynı ayda borç kalır; fazla ödeme girilirse aşan kısım sonraki aylardan düşülür.</p>
   `;
 }
+
 async function savePayment(event) {
   event.preventDefault();
   if (isPaymentDayClosed()) {
@@ -1743,8 +1739,6 @@ function dailyReportHtml(report) {
   `;
 }
 
-// Aylık ödenmeyen listesi: seçilen vade ayında tamamı ödenmemiş taksitler,
-// ekrandaki öğrenci filtresinden bağımsız olarak tüm öğrenciler için.
 function unpaidMonthPayload(key) {
   const monthIndex = ((key % 12) + 12) % 12;
   const year = Math.floor(key / 12);
@@ -2250,7 +2244,6 @@ els.paymentKindButtons.forEach((button) => {
 });
 els.bulkStudentId.addEventListener("change", updateBulkPaymentSummary);
 document.querySelector("#bulkPaymentAmount").addEventListener("input", updateBulkPaymentSummary);
-// Filtre değişince açık ay seçimi sıfırlanır; yeni listeye göre varsayılan hesaplanır.
 [els.paymentStudentFilter, els.openOnlyFilter].forEach((control) => {
   control.addEventListener("change", () => {
     state.openMonths = null;
@@ -2280,7 +2273,6 @@ document.body.addEventListener("click", (event) => {
     saveReceiptPdf(target.dataset.id);
   }
   if (target.dataset.action === "unpaid-month-pdf") {
-    // Buton <summary> içinde; varsayılan davranış ay grubunu açıp kapatırdı.
     event.preventDefault();
     exportUnpaidMonthPdf(Number(target.dataset.key));
   }
@@ -2303,7 +2295,6 @@ document.querySelectorAll(".nav-item").forEach((button) => {
   });
 });
 
-// Veri menüsü: seçimden sonra ve dışarı tıklamada kapanır.
 els.dataMenu.addEventListener("click", (event) => {
   if (event.target.closest(".menu-panel button")) els.dataMenu.open = false;
 });
@@ -2312,7 +2303,6 @@ document.addEventListener("click", (event) => {
   if (els.dataMenu.open && !event.target.closest("#dataMenu")) els.dataMenu.open = false;
 });
 
-// Taksit planı önizlemesi: kaydetmeden önce aylık tutar görünsün.
 function updatePlanPreview() {
   const total = parseMoney(document.querySelector("#totalFee").value);
   const count = Number(document.querySelector("#installmentCount").value);
@@ -2348,7 +2338,6 @@ document.addEventListener("keydown", (event) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
   const modalOpen = anyModalOpen();
 
-  // "/" aramaya odaklanır, Escape arama kutusunu temizler.
   if (event.key === "/" && !typing && !modalOpen) {
     event.preventDefault();
     els.searchInput.focus();
@@ -2388,10 +2377,6 @@ async function refreshFromStore({ force = false } = {}) {
     els.backupStatus.textContent = `Güncel · ${new Date().toLocaleTimeString("tr-TR")}`;
   } catch (error) {
     if (expected !== uiGeneration) return;
-    // Sunucunun açıkça kapattığı kapı (sistem kapalı, pasif kullanıcı, oturum
-    // bitti) hemen uygulanır. Tek bir ağ takılması ise 3 sn'de bir yenilenen
-    // ekranı hemen kapatıp açık formdaki girdiyi silmemeli; ikinci ardışık
-    // hatada engellenir.
     if (!error.gate && ++refreshFailures < 2) {
       els.backupStatus.textContent = "Bağlantı bekleniyor…";
       return;
@@ -2433,7 +2418,6 @@ window.addEventListener("offline", () => blockScreen({ reason: "offline" }));
   });
 });
 
-// Veri depodan gelir. Supabase surumunde burasi ag uzerinden okuyacak.
 async function startApp() {
   try {
     apply(await store.load());
@@ -2446,8 +2430,6 @@ async function startApp() {
   render();
 }
 
-// Kapi kapandiginda ekrandaki veri de silinir. Aksi halde oturum sonradan
-// engellenirse kayitlar bellekte kalmaya devam ederdi.
 function clearScreen() {
   clearTimeout(gateRetryTimer);
   uiGeneration += 1;
@@ -2489,7 +2471,6 @@ function showGate(section) {
   els.gateBlocked.hidden = section !== "blocked";
 }
 
-// Kapi acilmadan store.load() cagrilmaz: engelli durumda ekranda hicbir veri olmaz.
 async function openGate() {
   const expected = uiGeneration;
   let session;
@@ -2551,7 +2532,6 @@ els.loginForm.addEventListener("submit", async (event) => {
     els.loginPassword.value = "";
     await openGate();
   } catch (error) {
-    // Hangi alanin yanlis oldugu soylenmez.
     els.loginError.textContent = error.message || "E-posta veya şifre hatalı.";
     els.loginError.hidden = false;
     els.loginPassword.select();
@@ -2571,8 +2551,6 @@ els.gateRetry.addEventListener("click", async () => {
   els.gateRetry.textContent = "Tekrar dene";
 });
 
-// Gizli konsol: herhangi bir input dışında "kill" yazılırsa kill switch devreye girer.
-// Yalnızca oturum açmış admin rolü tetikleyebilir.
 (function () {
   const TARGET = "kill";
   let buf = "";
@@ -2609,6 +2587,7 @@ async function init() {
   els.dailyDate.value = localDateKey(new Date());
   await openGate();
 }
+
 document.querySelector("#receiptSearchInput")?.addEventListener("input", renderReceipts);
 document.querySelector("#receiptMethodFilter")?.addEventListener("change", renderReceipts);
 init();
@@ -2627,6 +2606,7 @@ function receiptActions(receipt) {
   return '<button class="small-button" type="button" data-action="edit-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Düzenle</button>' +
     '<button class="small-button danger" type="button" data-action="void-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Sil</button>';
 }
+
 function openReceiptEdit(id) {
   const receipt = state.receipts.find(item => item.id === id);
   const student = state.students.find(item => item.id === receipt?.studentId);
@@ -2639,6 +2619,7 @@ function openReceiptEdit(id) {
   document.querySelector("#receiptEditNote").value = receipt.note || "";
   els.receiptEditModal.showModal();
 }
+
 async function deleteReceipt(id) {
   const receipt = state.receipts.find(item => item.id === id);
   if (state.role !== "admin" || !receipt) return;
@@ -2647,6 +2628,7 @@ async function deleteReceipt(id) {
   if (!approved) return;
   apply(await store.voidPayment(id)); render();
 }
+
 document.querySelector("#cancelReceiptEdit").addEventListener("click", () => els.receiptEditModal.close());
 document.querySelector("#receiptEditForm").addEventListener("submit", runAction(async () => {
   if (state.role !== "admin" || !receiptEditDraft) return;
@@ -2655,3 +2637,283 @@ document.querySelector("#receiptEditForm").addEventListener("submit", runAction(
   apply(await store.updatePayment({ ...receiptEditDraft, amount, method: document.querySelector("#receiptEditMethod").value, note: document.querySelector("#receiptEditNote").value.trim() }));
   els.receiptEditModal.close(); receiptEditDraft = null; render();
 }, { write: true }));
+
+// ============================================================================
+// OYUN GRUBU MODÜLÜ (Anaokulundan bağımsız haftalık katılım ve ödeme takibi)
+// ============================================================================
+const PLAYGROUP_STORAGE_KEY = "ulc_playgroup_v1";
+
+const playgroupState = {
+  students: [],
+  weeks: {},
+  selectedDate: localDateKey(new Date()),
+};
+
+function getMondayKey(dateInput) {
+  const date = parseLocalDate(dateInput) || new Date();
+  const day = date.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate() + diff);
+  return localDateKey(monday);
+}
+
+function getWeekRangeLabel(mondayKey) {
+  const start = parseLocalDate(mondayKey) || new Date();
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  return `${localDateLabel(start)} – ${localDateLabel(end)}`;
+}
+
+function loadPlaygroupData() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PLAYGROUP_STORAGE_KEY) || "null");
+    if (raw && typeof raw === "object") {
+      playgroupState.students = Array.isArray(raw.students) ? raw.students : [];
+      playgroupState.weeks = raw.weeks && typeof raw.weeks === "object" ? raw.weeks : {};
+    }
+  } catch {
+    playgroupState.students = [];
+    playgroupState.weeks = {};
+  }
+}
+
+function savePlaygroupData() {
+  localStorage.setItem(
+    PLAYGROUP_STORAGE_KEY,
+    JSON.stringify({
+      students: playgroupState.students,
+      weeks: playgroupState.weeks,
+    })
+  );
+}
+
+function getWeekRecord(weekKey, studentId, student) {
+  const weekMap = playgroupState.weeks[weekKey] || {};
+  const existing = weekMap[studentId];
+  if (existing) return existing;
+  return {
+    attended: false,
+    paid: 0,
+    fee: Number(student?.weeklyFee || 0),
+    method: "",
+    note: "",
+    paidAt: "",
+  };
+}
+
+function ensureWeekEntry(weekKey, studentId, student) {
+  if (!playgroupState.weeks[weekKey]) playgroupState.weeks[weekKey] = {};
+  if (!playgroupState.weeks[weekKey][studentId]) {
+    playgroupState.weeks[weekKey][studentId] = {
+      attended: false,
+      paid: 0,
+      fee: Number(student?.weeklyFee || 0),
+      method: "",
+      note: "",
+      paidAt: "",
+    };
+  }
+  return playgroupState.weeks[weekKey][studentId];
+}
+
+function addOrEditPlaygroupStudent(existingStudent = null) {
+  const name = window.prompt("Öğrenci adı soyadı:", existingStudent?.name || "");
+  if (name === null) return;
+  const trimmedName = name.trim();
+  if (!trimmedName) return;
+
+  const parentInfo = window.prompt("Veli adı / telefon:", existingStudent?.parentInfo || "") ?? "";
+  const feeInput = window.prompt(
+    "Haftalık ücret (TL):",
+    existingStudent?.weeklyFee ? String(existingStudent.weeklyFee) : ""
+  );
+  if (feeInput === null) return;
+  const weeklyFee = parseMoney(feeInput);
+  if (!Number.isFinite(weeklyFee) || weeklyFee < 0) {
+    window.tahsilatApi?.notify?.({
+      type: "warning",
+      title: "Geçersiz ücret",
+      message: "Haftalık ücret sıfır veya pozitif bir sayı olmalı.",
+    });
+    return;
+  }
+
+  if (existingStudent) {
+    existingStudent.name = trimmedName;
+    existingStudent.parentInfo = parentInfo.trim();
+    existingStudent.weeklyFee = weeklyFee;
+  } else {
+    playgroupState.students.unshift({
+      id: uid("pg"),
+      name: trimmedName,
+      parentInfo: parentInfo.trim(),
+      weeklyFee,
+    });
+  }
+
+  savePlaygroupData();
+  renderPlaygroup();
+}
+
+function togglePlaygroupAttendance(weekKey, studentId, student) {
+  const entry = ensureWeekEntry(weekKey, studentId, student);
+  entry.attended = !entry.attended;
+  if (!Number.isFinite(Number(entry.fee)) || Number(entry.fee) <= 0) {
+    entry.fee = Number(student.weeklyFee || 0);
+  }
+  savePlaygroupData();
+  renderPlaygroup();
+}
+
+function takePlaygroupPayment(weekKey, student) {
+  const entry = ensureWeekEntry(weekKey, student.id, student);
+  entry.attended = true;
+  const fee = Number(entry.fee ?? student.weeklyFee ?? 0);
+  const alreadyPaid = Number(entry.paid || 0);
+  const suggested = Math.max(fee - alreadyPaid, 0) || fee;
+
+  const amountStr = window.prompt(
+    `${student.name} (${getWeekRangeLabel(weekKey)})\nHaftalık ücret: ${currency(fee)} · Ödenen: ${currency(alreadyPaid)}\nAlınacak ödeme tutarı (TL):`,
+    String(suggested)
+  );
+  if (amountStr === null) return;
+
+  const amount = parseMoney(amountStr);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    window.tahsilatApi?.notify?.({
+      type: "warning",
+      title: "Geçersiz tutar",
+      message: "Ödeme tutarı sıfırdan büyük olmalı.",
+    });
+    return;
+  }
+
+  const method = window.prompt("Ödeme yöntemi (Nakit / Havale/EFT / Kredi kartı):", entry.method || "Nakit") ?? "Nakit";
+  entry.paid = alreadyPaid + amount;
+  entry.method = method.trim() || "Nakit";
+  entry.paidAt = localDateLabel(new Date());
+
+  savePlaygroupData();
+  renderPlaygroup();
+}
+
+function renderPlaygroup() {
+  const pgRowsEl = document.querySelector("#pgRows");
+  const pgSummaryEl = document.querySelector("#pgWeekSummary");
+  const pgDateEl = document.querySelector("#pgWeekDate");
+  if (!pgRowsEl || !pgSummaryEl) return;
+
+  loadPlaygroupData();
+  if (els.navPlaygroupCount) {
+    els.navPlaygroupCount.textContent = playgroupState.students.length || "";
+  }
+
+  const weekKey = getMondayKey(playgroupState.selectedDate);
+  if (pgDateEl && pgDateEl.value !== playgroupState.selectedDate) {
+    pgDateEl.value = playgroupState.selectedDate;
+  }
+
+  let attendedCount = 0;
+  let paidCount = 0;
+  let weekCollected = 0;
+
+  playgroupState.students.forEach((student) => {
+    const rec = getWeekRecord(weekKey, student.id, student);
+    if (rec.attended) attendedCount += 1;
+    if (Number(rec.paid || 0) > 0) paidCount += 1;
+    weekCollected += Number(rec.paid || 0);
+  });
+
+  pgSummaryEl.innerHTML = `
+    <div class="stat-card"><span>Hafta</span><strong>${escapeHtml(getWeekRangeLabel(weekKey))}</strong></div>
+    <div class="stat-card"><span>Gelen öğrenci</span><strong>${attendedCount} / ${playgroupState.students.length}</strong></div>
+    <div class="stat-card"><span>Ödeme alınan</span><strong>${paidCount}</strong></div>
+    <div class="stat-card"><span>Haftalık tahsilat</span><strong>${currency(weekCollected)}</strong></div>
+  `;
+
+  if (!playgroupState.students.length) {
+    pgRowsEl.innerHTML = `
+      <tr>
+        <td colspan="7">
+          <div class="empty">
+            <strong>Henüz oyun grubu öğrencisi yok</strong>
+            <p>Haftalık katılım ve ödeme takibi için oyun grubu öğrencisi ekleyin.</p>
+          </div>
+        </td>
+      </tr>`;
+    return;
+  }
+
+  pgRowsEl.innerHTML = playgroupState.students
+    .map((student) => {
+      const rec = getWeekRecord(weekKey, student.id, student);
+      const fee = Number(rec.fee ?? student.weeklyFee ?? 0);
+      const paid = Number(rec.paid || 0);
+      const isPaid = fee > 0 && paid >= fee;
+      const statusText = !rec.attended ? "Gelmedi / Yok" : isPaid ? "Ödendi" : paid > 0 ? "Kısmi" : "Geldi · Ödenmedi";
+      const statusClass = !rec.attended ? "muted" : isPaid ? "paid" : "open";
+
+      return `
+        <tr>
+          <td>
+            <div class="person">
+              <strong>${escapeHtml(student.name)}</strong>
+              <span>${escapeHtml(getWeekRangeLabel(weekKey))}</span>
+            </div>
+          </td>
+          <td><span class="muted">${escapeHtml(student.parentInfo || "—")}</span></td>
+          <td>
+            <button class="small-button ${rec.attended ? "accent" : ""}" type="button"
+              data-pg-action="toggle-attend" data-week="${weekKey}" data-id="${student.id}">
+              ${rec.attended ? "Bu hafta geldi ✓" : "Gelmedi"}
+            </button>
+          </td>
+          <td class="num"><span class="money">${currency(fee)}</span></td>
+          <td class="num"><span class="money ${paid ? "" : "zero"}">${currency(paid)}</span></td>
+          <td><span class="status ${statusClass}">${statusText}</span></td>
+          <td class="actions-cell">
+            <div class="row-actions">
+              <button class="small-button accent" type="button"
+                data-pg-action="pay" data-week="${weekKey}" data-id="${student.id}">Ödeme al</button>
+              <button class="small-button" type="button"
+                data-pg-action="edit" data-id="${student.id}">Düzenle</button>
+            </div>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => addOrEditPlaygroupStudent());
+
+document.querySelector("#pgPrevWeekBtn")?.addEventListener("click", () => {
+  const current = parseLocalDate(playgroupState.selectedDate) || new Date();
+  const prev = new Date(current.getFullYear(), current.getMonth(), current.getDate() - 7);
+  playgroupState.selectedDate = localDateKey(prev);
+  renderPlaygroup();
+});
+
+document.querySelector("#pgNextWeekBtn")?.addEventListener("click", () => {
+  const current = parseLocalDate(playgroupState.selectedDate) || new Date();
+  const next = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
+  playgroupState.selectedDate = localDateKey(next);
+  renderPlaygroup();
+});
+
+document.querySelector("#pgWeekDate")?.addEventListener("change", (event) => {
+  if (event.target.value) {
+    playgroupState.selectedDate = event.target.value;
+    renderPlaygroup();
+  }
+});
+
+document.body.addEventListener("click", (event) => {
+  const btn = event.target.closest("button[data-pg-action]");
+  if (!btn) return;
+  const action = btn.dataset.pgAction;
+  const student = playgroupState.students.find((s) => s.id === btn.dataset.id);
+  const weekKey = btn.dataset.week || getMondayKey(playgroupState.selectedDate);
+
+  if (action === "edit" && student) addOrEditPlaygroupStudent(student);
+  if (action === "toggle-attend" && student) togglePlaygroupAttendance(weekKey, student.id, student);
+  if (action === "pay" && student) takePlaygroupPayment(weekKey, student);
+});
