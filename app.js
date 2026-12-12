@@ -2686,7 +2686,9 @@ function computeUsdRateDelta(monthRate, currentRate) {
   const pct = ((currentRate - monthRate) / monthRate) * 100;
   return { diffTl, pct };
 }
-
+const usdRates = loadMonthlyUsdRates();
+  const nowKey = currentMonthKey();
+  const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
   summaryEl.innerHTML = `
     <div class="stat-card"><span>Planlanan Tutar</span><strong>${currency(totalPlanned)}</strong></div>
     <div class="stat-card"><span>Ay Bazlı Tahsilat</span><strong class="pos">${currency(totalCollected)}</strong></div>
