@@ -37,7 +37,6 @@ const state = {
   activeView: "students",
   search: "",
   studentStatusFilter: "all",
-  // Açık ay grupları. null ise render varsayılanı hesaplar (filtre değişince sıfırlanır).
   openMonths: null,
   role: null,
   businessDate: null,
@@ -126,9 +125,12 @@ let receiptEditDraft = null;
 
 function operationStatus(message, busy = false) {
   const status = document.querySelector("#operationStatus");
+  if (!status) return;
   status.hidden = !message;
-  status.querySelector("span").textContent = message;
-  status.querySelector("progress").hidden = !busy;
+  const span = status.querySelector("span");
+  const progress = status.querySelector("progress");
+  if (span) span.textContent = message;
+  if (progress) progress.hidden = !busy;
 }
 
 function runAction(action, { write = false } = {}) {
@@ -185,7 +187,7 @@ function apply(result) {
 }
 
 function anyModalOpen() {
-  return [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].some((dialog) => dialog.open);
+  return [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].some((dialog) => dialog?.open);
 }
 
 const numberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
@@ -299,35 +301,38 @@ function renderMetrics() {
     { total: 0, paid: 0, remaining: 0, overdue: 0 }
   );
 
-  els.savedCount.textContent = `${state.students.length} öğrenci · ${state.receipts.length} makbuz`;
-  els.totalAmount.textContent = currency(totals.total);
-  els.paidAmount.textContent = currency(totals.paid);
-  els.remainingAmount.textContent = currency(totals.remaining);
-  els.overdueCount.textContent = totals.overdue;
-  els.overdueFigure.classList.toggle("on", totals.overdue > 0);
+  if (els.savedCount) els.savedCount.textContent = `${state.students.length} öğrenci · ${state.receipts.length} makbuz`;
+  if (els.totalAmount) els.totalAmount.textContent = currency(totals.total);
+  if (els.paidAmount) els.paidAmount.textContent = currency(totals.paid);
+  if (els.remainingAmount) els.remainingAmount.textContent = currency(totals.remaining);
+  if (els.overdueCount) els.overdueCount.textContent = totals.overdue;
+  if (els.overdueFigure) els.overdueFigure.classList.toggle("on", totals.overdue > 0);
 
-  els.navStudents.textContent = state.students.length || "";
-  els.navReceipts.textContent = state.receipts.length || "";
-  els.navOverdue.textContent = totals.overdue || "";
-  els.navDaily.textContent = getDailyRows(new Date()).length || "";
+  if (els.navStudents) els.navStudents.textContent = state.students.length || "";
+  if (els.navReceipts) els.navReceipts.textContent = state.receipts.length || "";
+  if (els.navOverdue) els.navOverdue.textContent = totals.overdue || "";
+  if (els.navDaily) els.navDaily.textContent = getDailyRows(new Date()).length || "";
   if (els.navPlaygroupCount) {
     loadPlaygroupData();
     els.navPlaygroupCount.textContent = playgroupState.students.length || "";
   }
 
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
-  els.collectionBar.style.width = `${ratio}%`;
-  els.collectionLabel.textContent = state.students.length
+  if (els.collectionBar) els.collectionBar.style.width = `${ratio}%`;
+  if (els.collectionLabel) els.collectionLabel.textContent = state.students.length
     ? `Tahsilat oranı %${ratio}`
     : "Henüz kayıt yok";
 
   const period = `${monthNames[new Date().getMonth()]} ${currentYear}`;
-  els.periodLabel.textContent = state.students.length
-    ? `${period} · ${totals.overdue ? `${totals.overdue} taksit gecikmede` : "geciken taksit yok"}`
-    : period;
+  if (els.periodLabel) {
+    els.periodLabel.textContent = state.students.length
+      ? `${period} · ${totals.overdue ? `${totals.overdue} taksit gecikmede` : "geciken taksit yok"}`
+      : period;
+  }
 }
 
 function renderStudents() {
+  if (!els.studentRows) return;
   const query = state.search.toLocaleLowerCase("tr-TR");
   const rows = state.students.filter((student) => {
     const haystack = [student.name, student.motherName, student.motherPhone, student.fatherName, student.fatherPhone]
@@ -422,7 +427,7 @@ function renderStudents() {
 
 function openMonthsModal(studentId) {
   const student = state.students.find((item) => item.id === studentId);
-  if (!student) { els.monthsModal.close(); return; }
+  if (!student) { els.monthsModal?.close(); return; }
   els.monthsModal.dataset.studentId = studentId;
 
   const openInstallments = unpaidInstallments(student);
@@ -453,6 +458,7 @@ function openMonthsModal(studentId) {
 }
 
 function renderPaymentFilter() {
+  if (!els.paymentStudentFilter) return;
   const previous = els.paymentStudentFilter.value;
   els.paymentStudentFilter.innerHTML = [
     `<option value="all">Tüm öğrenciler</option>`,
@@ -474,8 +480,9 @@ function renderBulkStudentOptions() {
 }
 
 function renderInstallments() {
-  const filter = els.paymentStudentFilter.value || "all";
-  const openOnly = els.openOnlyFilter.checked;
+  if (!els.installmentList) return;
+  const filter = els.paymentStudentFilter?.value || "all";
+  const openOnly = Boolean(els.openOnlyFilter?.checked);
   const groups = new Map();
   let totalRows = 0;
   renderStudentStatementAvailability();
@@ -598,13 +605,13 @@ function renderInstallments() {
 
 function renderStudentStatementAvailability() {
   if (!els.studentStatementPdfBtn) return;
-  const student = state.students.find((item) => item.id === els.paymentStudentFilter.value);
+  const student = state.students.find((item) => item.id === els.paymentStudentFilter?.value);
   els.studentStatementPdfBtn.disabled = !student;
   els.studentStatementPdfBtn.title = student ? `${student.name} ekstresi` : "Ekstre için tek öğrenci seçin";
 }
 
 function selectedDailyDate() {
-  return els.dailyDate.value || localDateKey(new Date());
+  return els.dailyDate?.value || localDateKey(new Date());
 }
 
 function paymentDay() {
@@ -746,15 +753,16 @@ function dailyTotals(rows) {
 }
 
 function renderDailyCollections() {
+  if (!els.dailyCollectionList) return;
   const rows = getDailyRows();
   const totals = dailyTotals(rows);
   renderDayStatus();
 
-  els.dailyTotal.textContent = currency(totals.total);
-  els.dailyCount.textContent = totals.count;
-  els.dailyCash.textContent = currency(totals.cash);
-  els.dailyTransfer.textContent = currency(totals.transfer);
-  els.dailyCard.textContent = currency(totals.card);
+  if (els.dailyTotal) els.dailyTotal.textContent = currency(totals.total);
+  if (els.dailyCount) els.dailyCount.textContent = totals.count;
+  if (els.dailyCash) els.dailyCash.textContent = currency(totals.cash);
+  if (els.dailyTransfer) els.dailyTransfer.textContent = currency(totals.transfer);
+  if (els.dailyCard) els.dailyCard.textContent = currency(totals.card);
 
   if (!rows.length) {
     els.dailyCollectionList.innerHTML = `
@@ -795,6 +803,7 @@ function renderDailyCollections() {
 }
 
 function renderReceipts() {
+  if (!els.receiptList) return;
   if (!state.receipts.length) {
     els.receiptList.innerHTML = `
       <div class="empty">
@@ -1622,7 +1631,7 @@ function studentStatementHtml(report) {
 }
 
 async function exportStudentStatementPdf() {
-  const student = state.students.find((item) => item.id === els.paymentStudentFilter.value);
+  const student = state.students.find((item) => item.id === els.paymentStudentFilter?.value);
   if (!student) {
     await window.tahsilatApi.notify({
       type: "info",
@@ -2186,125 +2195,19 @@ function escapeHtml(value) {
 }
 
 function seedMonths() {
-  document.querySelector("#startMonth").innerHTML = monthNames
+  const startMonthEl = document.querySelector("#startMonth");
+  if (!startMonthEl) return;
+  startMonthEl.innerHTML = monthNames
     .map((month, index) => `<option value="${index}" ${index === 9 ? "selected" : ""}>${month}</option>`)
     .join("");
 }
 
-document.querySelector("#openStudentModal").addEventListener("click", () => openStudentModal());
-document.querySelector("#openBulkPaymentModal").addEventListener("click", openBulkPaymentModal);
-document.querySelector("#closeStudentModal").addEventListener("click", () => els.studentModal.close());
-document.querySelector("#cancelStudentBtn").addEventListener("click", () => els.studentModal.close());
-document.querySelector("#closeMonthsModal").addEventListener("click", () => els.monthsModal.close());
-document.querySelector("#closePaymentModal").addEventListener("click", () => els.paymentModal.close());
-document.querySelector("#cancelPaymentBtn").addEventListener("click", () => els.paymentModal.close());
-document.querySelector("#closeBulkPaymentModal").addEventListener("click", () => els.bulkPaymentModal.close());
-document.querySelector("#cancelBulkPaymentBtn").addEventListener("click", () => els.bulkPaymentModal.close());
-document.querySelector("#exportBtn").addEventListener("click", exportData);
-els.studentStatementPdfBtn.addEventListener("click", exportStudentStatementPdf);
-document.querySelector("#dailyPdfBtn").addEventListener("click", exportDailyPdf);
-document.querySelector("#dailyExcelBtn").addEventListener("click", exportDailyExcel);
-els.closeDayBtn.addEventListener("click", runAction(() => changeDayClosed(true), { write: true }));
-els.reopenDayBtn.addEventListener("click", runAction(() => changeDayClosed(false), { write: true }));
-document.querySelector("#excelTemplateBtn").addEventListener("click", downloadStudentExcelTemplate);
-document.querySelector("#excelImportBtn").addEventListener("click", runAction(importStudentExcel, { write: true }));
-document.querySelector("#backupBtn").addEventListener("click", backupData);
-document.querySelector("#quickBackupBtn").addEventListener("click", backupData);
-document.querySelector("#mockDataBtn").addEventListener("click", loadMockData);
-document.querySelector("#restoreBtn").addEventListener("click", restoreData);
-els.studentForm.addEventListener("submit", runAction(saveStudent, { write: true }));
-els.paymentForm.addEventListener("submit", runAction(savePayment, { write: true }));
-els.bulkPaymentForm.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
-els.deleteStudentBtn.addEventListener("click", runAction(deleteStudent, { write: true }));
-els.searchInput.addEventListener("input", (event) => {
-  state.search = event.target.value;
-  renderStudents();
-});
-els.studentStatusFilter.addEventListener("change", (event) => {
-  state.studentStatusFilter = event.target.value;
-  renderStudents();
-});
-els.dailyDate.addEventListener("change", () => {
-  renderDailyCollections();
-  renderDayStatus();
-});
-els.paymentKindButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    const student = state.students.find((item) => item.id === document.querySelector("#paymentStudentId").value);
-    if (!student) return;
-    const installment = findPaymentInstallment(student, button.dataset.paymentKind);
-    if (!installment) return;
-    renderPaymentKindButtons(student, button.dataset.paymentKind);
-    renderPaymentSummary(student, installment);
-    renderPaymentAvailability();
-  });
-});
-els.bulkStudentId.addEventListener("change", updateBulkPaymentSummary);
-document.querySelector("#bulkPaymentAmount").addEventListener("input", updateBulkPaymentSummary);
-[els.paymentStudentFilter, els.openOnlyFilter].forEach((control) => {
-  control.addEventListener("change", () => {
-    state.openMonths = null;
-    renderInstallments();
-  });
-});
-
-document.body.addEventListener("click", (event) => {
-  const target = event.target.closest("button[data-action]");
-  if (!target) return;
-
-  if (target.dataset.action === "edit-receipt") openReceiptEdit(target.dataset.id);
-  if (target.dataset.action === "void-receipt") runAction(() => deleteReceipt(target.dataset.id), { write: true })(event);
-  if (target.dataset.action === "edit") {
-    openStudentModal(state.students.find((student) => student.id === target.dataset.id));
-  }
-  if (target.dataset.action === "months") {
-    openMonthsModal(target.dataset.id);
-  }
-  if (target.dataset.action === "pay") {
-    openPaymentModal(target.dataset.id);
-  }
-  if (target.dataset.action === "pay-installment") {
-    openPaymentModal(target.dataset.student, target.dataset.installment);
-  }
-  if (target.dataset.action === "pdf-receipt") {
-    saveReceiptPdf(target.dataset.id);
-  }
-  if (target.dataset.action === "unpaid-month-pdf") {
-    event.preventDefault();
-    exportUnpaidMonthPdf(Number(target.dataset.key));
-  }
-  if (target.dataset.action === "word-receipt") {
-    saveReceiptWord(target.dataset.id);
-  }
-  if (target.dataset.action === "new-student") {
-    openStudentModal();
-  }
-});
-
-document.querySelectorAll(".nav-item").forEach((button) => {
-  button.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
-    button.classList.add("active");
-    document.querySelectorAll(".panel").forEach((panel) => panel.classList.add("hidden"));
-    document.querySelector(`#${button.dataset.view}View`).classList.remove("hidden");
-    state.activeView = button.dataset.view;
-    render();
-  });
-});
-
-els.dataMenu.addEventListener("click", (event) => {
-  if (event.target.closest(".menu-panel button")) els.dataMenu.open = false;
-});
-
-document.addEventListener("click", (event) => {
-  if (els.dataMenu.open && !event.target.closest("#dataMenu")) els.dataMenu.open = false;
-});
-
 function updatePlanPreview() {
-  const total = parseMoney(document.querySelector("#totalFee").value);
-  const count = Number(document.querySelector("#installmentCount").value);
-  const startMonth = Number(document.querySelector("#startMonth").value);
+  const total = parseMoney(document.querySelector("#totalFee")?.value);
+  const count = Number(document.querySelector("#installmentCount")?.value);
+  const startMonth = Number(document.querySelector("#startMonth")?.value);
 
+  if (!els.planPreview) return;
   if (!(total > 0) || !(count > 0)) {
     els.planPreview.textContent = "Tutar ve taksit sayısını girin, plan burada özetlenir.";
     return;
@@ -2320,36 +2223,8 @@ function updatePlanPreview() {
     (varies ? `ayda ${currency(last.amount)}, ilk taksitler ${currency(first.amount)}` : `ayda ${currency(last.amount)}`);
 }
 
-["#totalFee", "#installmentCount", "#startMonth"].forEach((selector) => {
-  document.querySelector(selector).addEventListener("input", () => {
-    updatePlanPreview();
-    renderInstallmentEditor(null, { useExistingAmounts: false });
-  });
-  document.querySelector(selector).addEventListener("change", () => {
-    updatePlanPreview();
-    renderInstallmentEditor(null, { useExistingAmounts: false });
-  });
-});
-
-document.addEventListener("keydown", (event) => {
-  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
-  const modalOpen = anyModalOpen();
-
-  if (event.key === "/" && !typing && !modalOpen) {
-    event.preventDefault();
-    els.searchInput.focus();
-    els.searchInput.select();
-  }
-  if (event.key === "Escape" && event.target === els.searchInput && els.searchInput.value) {
-    event.preventDefault();
-    els.searchInput.value = "";
-    state.search = "";
-    renderStudents();
-  }
-});
-
 async function refreshFromStore({ force = false } = {}) {
-  if (els.gate.hidden === false || els.appShell.hidden) return;
+  if (els.gate?.hidden === false || els.appShell?.hidden) return;
   if (writeBusy) {
     pendingRemoteRefresh = true;
     return;
@@ -2369,13 +2244,13 @@ async function refreshFromStore({ force = false } = {}) {
     apply(result);
     if (result.changed) {
       render();
-      if (els.monthsModal.open) openMonthsModal(els.monthsModal.dataset.studentId);
+      if (els.monthsModal?.open) openMonthsModal(els.monthsModal.dataset.studentId);
     }
-    els.backupStatus.textContent = `Güncel · ${new Date().toLocaleTimeString("tr-TR")}`;
+    if (els.backupStatus) els.backupStatus.textContent = `Güncel · ${new Date().toLocaleTimeString("tr-TR")}`;
   } catch (error) {
     if (expected !== uiGeneration) return;
     if (!error.gate && ++refreshFailures < 2) {
-      els.backupStatus.textContent = "Bağlantı bekleniyor…";
+      if (els.backupStatus) els.backupStatus.textContent = "Bağlantı bekleniyor…";
       return;
     }
     refreshFailures = 0;
@@ -2405,16 +2280,6 @@ function startSync() {
   livePollTimer = setInterval(() => refreshFromStore(), 3000);
 }
 
-window.addEventListener("focus", () => refreshFromStore({ force: true }));
-window.addEventListener("online", () => els.appShell.hidden ? openGate() : refreshFromStore());
-window.addEventListener("offline", () => blockScreen({ reason: "offline" }));
-
-[els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
-  dialog.addEventListener("close", () => {
-    if (pendingRemoteRefresh) refreshFromStore({ force: true });
-  });
-});
-
 async function startApp() {
   try {
     apply(await store.load());
@@ -2433,7 +2298,7 @@ function clearScreen() {
   refreshFailures = 0;
   stopSync();
   store.clearCache();
-  els.appShell.hidden = true;
+  if (els.appShell) els.appShell.hidden = true;
   state.students = [];
   state.receipts = [];
   state.dayClosures = [];
@@ -2441,31 +2306,37 @@ function clearScreen() {
   state.role = null;
   state.businessDate = null;
   state.search = "";
-  els.searchInput.value = "";
+  if (els.searchInput) els.searchInput.value = "";
   importDraft = null;
   operationStatus("");
-  [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach(dialog => dialog.close());
-  [els.studentForm, els.paymentForm, els.bulkPaymentForm, document.querySelector("#receiptEditForm")].forEach(form => form.reset());
+  [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => dialog?.close());
+  [els.studentForm, els.paymentForm, els.bulkPaymentForm, document.querySelector("#receiptEditForm")].forEach((form) => form?.reset());
   receiptEditDraft = null;
-  document.querySelector("#receiptEditSummary").textContent = "";
-  [els.monthsList, els.installmentEditor, els.paymentSummary, els.bulkPaymentSummary].forEach(node => node.replaceChildren());
-  renderMetrics(); renderStudents(); renderPaymentFilter(); renderInstallments(); renderDailyCollections(); renderReceipts();
+  const editSummary = document.querySelector("#receiptEditSummary");
+  if (editSummary) editSummary.textContent = "";
+  [els.monthsList, els.installmentEditor, els.paymentSummary, els.bulkPaymentSummary].forEach((node) => node?.replaceChildren());
+  renderMetrics();
+  renderStudents();
+  renderPaymentFilter();
+  renderInstallments();
+  renderDailyCollections();
+  renderReceipts();
 }
 
 function blockScreen(gate) {
   clearScreen();
   if (gate.needsLogin) return showGate("login");
   const blocked = DataStore.resolveGate(gate);
-  els.gateTitle.textContent = blocked.title;
-  els.gateDetail.textContent = blocked.detail;
+  if (els.gateTitle) els.gateTitle.textContent = blocked.title;
+  if (els.gateDetail) els.gateDetail.textContent = blocked.detail;
   showGate("blocked");
   if (gate.reason === "offline") gateRetryTimer = setTimeout(openGate, 5000);
 }
 
 function showGate(section) {
-  els.gate.hidden = false;
-  els.loginForm.hidden = section !== "login";
-  els.gateBlocked.hidden = section !== "blocked";
+  if (els.gate) els.gate.hidden = false;
+  if (els.loginForm) els.loginForm.hidden = section !== "login";
+  if (els.gateBlocked) els.gateBlocked.hidden = section !== "blocked";
 }
 
 async function openGate() {
@@ -2483,13 +2354,13 @@ async function openGate() {
     clearScreen();
     if (session.reason === "inactive" && typeof store.signOut === "function") {
       await store.signOut();
-      els.loginError.hidden = true;
+      if (els.loginError) els.loginError.hidden = true;
       showGate("login");
-      els.loginEmail.focus();
+      els.loginEmail?.focus();
       return;
     }
-    els.gateTitle.textContent = blocked.title;
-    els.gateDetail.textContent = blocked.detail;
+    if (els.gateTitle) els.gateTitle.textContent = blocked.title;
+    if (els.gateDetail) els.gateDetail.textContent = blocked.detail;
     showGate("blocked");
     if (session.reason === "offline") gateRetryTimer = setTimeout(openGate, 5000);
     return;
@@ -2497,105 +2368,27 @@ async function openGate() {
 
   if (session.needsLogin) {
     clearScreen();
-    els.loginError.hidden = true;
+    if (els.loginError) els.loginError.hidden = true;
     showGate("login");
-    els.loginEmail.focus();
+    els.loginEmail?.focus();
     return;
   }
 
   state.role = session.role || "personel";
-  els.gate.hidden = true;
-  els.appShell.hidden = false;
+  if (els.gate) els.gate.hidden = true;
+  if (els.appShell) els.appShell.hidden = false;
   await startApp();
 }
 
 async function logout() {
   clearScreen();
-  els.appShell.hidden = true;
-  els.loginPassword.value = "";
-  els.loginError.hidden = true;
+  if (els.appShell) els.appShell.hidden = true;
+  if (els.loginPassword) els.loginPassword.value = "";
+  if (els.loginError) els.loginError.hidden = true;
   showGate("login");
-  els.loginEmail.focus();
+  els.loginEmail?.focus();
   await store.signOut();
 }
-
-els.loginForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  els.loginError.hidden = true;
-  els.loginSubmit.disabled = true;
-  els.loginSubmit.textContent = "Giriş yapılıyor...";
-  try {
-    await store.signIn({ email: els.loginEmail.value.trim(), password: els.loginPassword.value });
-    els.loginPassword.value = "";
-    await openGate();
-  } catch (error) {
-    els.loginError.textContent = error.message || "E-posta veya şifre hatalı.";
-    els.loginError.hidden = false;
-    els.loginPassword.select();
-  } finally {
-    els.loginSubmit.disabled = false;
-    els.loginSubmit.textContent = "Giriş yap";
-  }
-});
-
-els.logoutBtn.addEventListener("click", logout);
-
-els.gateRetry.addEventListener("click", async () => {
-  els.gateRetry.disabled = true;
-  els.gateRetry.textContent = "Deneniyor...";
-  await openGate();
-  els.gateRetry.disabled = false;
-  els.gateRetry.textContent = "Tekrar dene";
-});
-
-(function () {
-  const TARGET = "kill";
-  let buf = "";
-  let timer = null;
-  const el = document.getElementById("killConsole");
-
-  document.addEventListener("keydown", (e) => {
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (typeof e.key !== "string" || e.key.length !== 1) return;
-
-    buf = (buf + e.key.toLowerCase()).slice(-TARGET.length);
-    if (el) { el.textContent = buf; el.classList.add("visible"); }
-
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      buf = "";
-      if (el) { el.textContent = ""; el.classList.remove("visible"); }
-    }, 2000);
-
-    if (buf !== TARGET) return;
-
-    buf = "";
-    clearTimeout(timer);
-    if (el) { el.textContent = ""; el.classList.remove("visible"); }
-
-    if (state.role !== "admin") return;
-    store.killSwitch().then(() => openGate()).catch(() => {});
-  });
-})();
-
-async function init() {
-  seedMonths();
-  els.dailyDate.value = localDateKey(new Date());
-  await openGate();
-}
-
-document.querySelector("#receiptSearchInput")?.addEventListener("input", renderReceipts);
-document.querySelector("#receiptMethodFilter")?.addEventListener("change", renderReceipts);
-init();
-
-document.addEventListener("input", event => {
-  if (event.target.matches("[data-money]")) event.target.setCustomValidity(Number.isFinite(parseMoney(event.target.value)) ? "" : "Tutarı tam TL olarak girin. Örnek: 95.560");
-});
-document.addEventListener("blur", event => {
-  const input = event.target;
-  if (input.matches("[data-money]") && input.value.trim() && Number.isFinite(parseMoney(input.value))) input.value = parseMoney(input.value).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
-}, true);
 
 function receiptActions(receipt) {
   if (state.role !== "admin") return "";
@@ -2605,35 +2398,32 @@ function receiptActions(receipt) {
 }
 
 function openReceiptEdit(id) {
-  const receipt = state.receipts.find(item => item.id === id);
-  const student = state.students.find(item => item.id === receipt?.studentId);
+  const receipt = state.receipts.find((item) => item.id === id);
+  const student = state.students.find((item) => item.id === receipt?.studentId);
   if (state.role !== "admin" || !receipt || !student || dayClosure(localDateKey(receipt.date))) return;
   receiptEditDraft = { receiptId: id, expectedVersion: student.version };
   document.querySelector("#receiptEditSummary").textContent = receipt.studentName + ' · ' + receipt.number + ' · ' + receipt.date;
   const input = document.querySelector("#receiptEditAmount");
-  input.value = receipt.amount.toLocaleString("tr-TR"); input.setCustomValidity("");
+  input.value = receipt.amount.toLocaleString("tr-TR");
+  input.setCustomValidity("");
   document.querySelector("#receiptEditMethod").value = receipt.method;
   document.querySelector("#receiptEditNote").value = receipt.note || "";
   els.receiptEditModal.showModal();
 }
 
 async function deleteReceipt(id) {
-  const receipt = state.receipts.find(item => item.id === id);
+  const receipt = state.receipts.find((item) => item.id === id);
   if (state.role !== "admin" || !receipt) return;
   if (dayClosure(localDateKey(receipt.date))) throw new Error("Önce tahsilat gününü yeniden açın.");
-  const approved = await window.tahsilatApi.confirm({ title: "Tahsilatı sil", message: receipt.studentName + ' için ' + currency(receipt.amount) + ' tahsilat silinsin mi?', detail: "Makbuz iptal edilir ve tutar öğrencinin kalan borcuna geri eklenir." });
+  const approved = await window.tahsilatApi.confirm({
+    title: "Tahsilatı sil",
+    message: receipt.studentName + ' için ' + currency(receipt.amount) + ' tahsilat silinsin mi?',
+    detail: "Makbuz iptal edilir ve tutar öğrencinin kalan borcuna geri eklenir.",
+  });
   if (!approved) return;
-  apply(await store.voidPayment(id)); render();
+  apply(await store.voidPayment(id));
+  render();
 }
-
-document.querySelector("#cancelReceiptEdit").addEventListener("click", () => els.receiptEditModal.close());
-document.querySelector("#receiptEditForm").addEventListener("submit", runAction(async () => {
-  if (state.role !== "admin" || !receiptEditDraft) return;
-  const amount = parseMoney(document.querySelector("#receiptEditAmount").value);
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Geçerli bir tutar girin.");
-  apply(await store.updatePayment({ ...receiptEditDraft, amount, method: document.querySelector("#receiptEditMethod").value, note: document.querySelector("#receiptEditNote").value.trim() }));
-  els.receiptEditModal.close(); receiptEditDraft = null; render();
-}, { write: true }));
 
 // ============================================================================
 // OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
@@ -2805,8 +2595,8 @@ function renderPlaygroupMonthlyReport() {
   if (!summaryEl || !blocksEl) return;
 
   const { allMonths, months, filterVal } = getFilteredMonthlyReportMonths();
-
   const activeScopeMonths = filterVal === "all" ? allMonths : months;
+
   const totalPlanned = activeScopeMonths.reduce(
     (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.amount, 0),
     0
@@ -3695,50 +3485,313 @@ function renderPlaygroup() {
     .join("");
 }
 
-document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
-document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
-document.querySelector("#pgReportExcelBtn")?.addEventListener("click", exportMonthlyReportExcel);
+function bindEvents() {
+  document.querySelector("#openStudentModal")?.addEventListener("click", () => openStudentModal());
+  document.querySelector("#openBulkPaymentModal")?.addEventListener("click", openBulkPaymentModal);
+  document.querySelector("#closeStudentModal")?.addEventListener("click", () => els.studentModal?.close());
+  document.querySelector("#cancelStudentBtn")?.addEventListener("click", () => els.studentModal?.close());
+  document.querySelector("#closeMonthsModal")?.addEventListener("click", () => els.monthsModal?.close());
+  document.querySelector("#closePaymentModal")?.addEventListener("click", () => els.paymentModal?.close());
+  document.querySelector("#cancelPaymentBtn")?.addEventListener("click", () => els.paymentModal?.close());
+  document.querySelector("#closeBulkPaymentModal")?.addEventListener("click", () => els.bulkPaymentModal?.close());
+  document.querySelector("#cancelBulkPaymentBtn")?.addEventListener("click", () => els.bulkPaymentModal?.close());
+  document.querySelector("#exportBtn")?.addEventListener("click", exportData);
+  els.studentStatementPdfBtn?.addEventListener("click", exportStudentStatementPdf);
+  document.querySelector("#dailyPdfBtn")?.addEventListener("click", exportDailyPdf);
+  document.querySelector("#dailyExcelBtn")?.addEventListener("click", exportDailyExcel);
+  els.closeDayBtn?.addEventListener("click", runAction(() => changeDayClosed(true), { write: true }));
+  els.reopenDayBtn?.addEventListener("click", runAction(() => changeDayClosed(false), { write: true }));
+  document.querySelector("#excelTemplateBtn")?.addEventListener("click", downloadStudentExcelTemplate);
+  document.querySelector("#excelImportBtn")?.addEventListener("click", runAction(importStudentExcel, { write: true }));
+  document.querySelector("#backupBtn")?.addEventListener("click", backupData);
+  document.querySelector("#quickBackupBtn")?.addEventListener("click", backupData);
+  document.querySelector("#mockDataBtn")?.addEventListener("click", loadMockData);
+  document.querySelector("#restoreBtn")?.addEventListener("click", restoreData);
+  els.studentForm?.addEventListener("submit", runAction(saveStudent, { write: true }));
+  els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
+  els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
+  els.deleteStudentBtn?.addEventListener("click", runAction(deleteStudent, { write: true }));
 
-document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => openPgStudentModal());
-document.querySelector("#closePgStudentModal")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
-document.querySelector("#cancelPgStudentBtn")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
-document.querySelector("#pgStudentForm")?.addEventListener("submit", savePgStudent);
-document.querySelector("#pgDeleteStudentBtn")?.addEventListener("click", deletePgStudent);
+  els.searchInput?.addEventListener("input", (event) => {
+    state.search = event.target.value;
+    renderStudents();
+  });
+  els.studentStatusFilter?.addEventListener("change", (event) => {
+    state.studentStatusFilter = event.target.value;
+    renderStudents();
+  });
+  els.dailyDate?.addEventListener("change", () => {
+    renderDailyCollections();
+    renderDayStatus();
+  });
 
-document.querySelector("#closePgPaymentModal")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
-document.querySelector("#cancelPgPaymentBtn")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
-document.querySelector("#pgPaymentForm")?.addEventListener("submit", savePgPayment);
+  els.paymentKindButtons?.forEach((button) => {
+    button.addEventListener("click", () => {
+      const student = state.students.find((item) => item.id === document.querySelector("#paymentStudentId")?.value);
+      if (!student) return;
+      const installment = findPaymentInstallment(student, button.dataset.paymentKind);
+      if (!installment) return;
+      renderPaymentKindButtons(student, button.dataset.paymentKind);
+      renderPaymentSummary(student, installment);
+      renderPaymentAvailability();
+    });
+  });
 
-document.querySelector("#pgPrevWeekBtn")?.addEventListener("click", () => {
-  const current = parseLocalDate(playgroupState.selectedDate) || new Date();
-  const prev = new Date(current.getFullYear(), current.getMonth(), current.getDate() - 7);
-  playgroupState.selectedDate = localDateKey(prev);
-  renderPlaygroup();
-});
+  els.bulkStudentId?.addEventListener("change", updateBulkPaymentSummary);
+  document.querySelector("#bulkPaymentAmount")?.addEventListener("input", updateBulkPaymentSummary);
 
-document.querySelector("#pgNextWeekBtn")?.addEventListener("click", () => {
-  const current = parseLocalDate(playgroupState.selectedDate) || new Date();
-  const next = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
-  playgroupState.selectedDate = localDateKey(next);
-  renderPlaygroup();
-});
+  [els.paymentStudentFilter, els.openOnlyFilter].forEach((control) => {
+    control?.addEventListener("change", () => {
+      state.openMonths = null;
+      renderInstallments();
+    });
+  });
 
-document.querySelector("#pgWeekDate")?.addEventListener("change", (event) => {
-  if (event.target.value) {
-    playgroupState.selectedDate = event.target.value;
+  document.body.addEventListener("click", (event) => {
+    const target = event.target.closest("button[data-action]");
+    if (!target) return;
+
+    if (target.dataset.action === "edit-receipt") openReceiptEdit(target.dataset.id);
+    if (target.dataset.action === "void-receipt") runAction(() => deleteReceipt(target.dataset.id), { write: true })(event);
+    if (target.dataset.action === "edit") openStudentModal(state.students.find((student) => student.id === target.dataset.id));
+    if (target.dataset.action === "months") openMonthsModal(target.dataset.id);
+    if (target.dataset.action === "pay") openPaymentModal(target.dataset.id);
+    if (target.dataset.action === "pay-installment") openPaymentModal(target.dataset.student, target.dataset.installment);
+    if (target.dataset.action === "pdf-receipt") saveReceiptPdf(target.dataset.id);
+    if (target.dataset.action === "unpaid-month-pdf") {
+      event.preventDefault();
+      exportUnpaidMonthPdf(Number(target.dataset.key));
+    }
+    if (target.dataset.action === "word-receipt") saveReceiptWord(target.dataset.id);
+    if (target.dataset.action === "new-student") openStudentModal();
+  });
+
+  document.querySelectorAll(".nav-item").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      document.querySelectorAll(".panel").forEach((panel) => panel.classList.add("hidden"));
+      const targetPanel = document.querySelector(`#${button.dataset.view}View`);
+      if (targetPanel) targetPanel.classList.remove("hidden");
+      state.activeView = button.dataset.view;
+      render();
+    });
+  });
+
+  els.dataMenu?.addEventListener("click", (event) => {
+    if (event.target.closest(".menu-panel button")) els.dataMenu.open = false;
+  });
+
+  document.addEventListener("click", (event) => {
+    if (els.dataMenu?.open && !event.target.closest("#dataMenu")) els.dataMenu.open = false;
+  });
+
+  ["#totalFee", "#installmentCount", "#startMonth"].forEach((selector) => {
+    const node = document.querySelector(selector);
+    node?.addEventListener("input", () => {
+      updatePlanPreview();
+      renderInstallmentEditor(null, { useExistingAmounts: false });
+    });
+    node?.addEventListener("change", () => {
+      updatePlanPreview();
+      renderInstallmentEditor(null, { useExistingAmounts: false });
+    });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
+    const modalOpen = anyModalOpen();
+
+    if (event.key === "/" && !typing && !modalOpen) {
+      event.preventDefault();
+      els.searchInput?.focus();
+      els.searchInput?.select();
+    }
+    if (event.key === "Escape" && event.target === els.searchInput && els.searchInput?.value) {
+      event.preventDefault();
+      els.searchInput.value = "";
+      state.search = "";
+      renderStudents();
+    }
+  });
+
+  window.addEventListener("focus", () => refreshFromStore({ force: true }));
+  window.addEventListener("online", () => (els.appShell?.hidden ? openGate() : refreshFromStore()));
+  window.addEventListener("offline", () => blockScreen({ reason: "offline" }));
+
+  [els.receiptEditModal, els.studentModal, els.paymentModal, els.bulkPaymentModal, els.monthsModal].forEach((dialog) => {
+    dialog?.addEventListener("close", () => {
+      if (pendingRemoteRefresh) refreshFromStore({ force: true });
+    });
+  });
+
+  els.loginForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (els.loginError) els.loginError.hidden = true;
+    if (els.loginSubmit) {
+      els.loginSubmit.disabled = true;
+      els.loginSubmit.textContent = "Giriş yapılıyor...";
+    }
+    try {
+      await store.signIn({ email: els.loginEmail.value.trim(), password: els.loginPassword.value });
+      els.loginPassword.value = "";
+      await openGate();
+    } catch (error) {
+      if (els.loginError) {
+        els.loginError.textContent = error.message || "E-posta veya şifre hatalı.";
+        els.loginError.hidden = false;
+      }
+      els.loginPassword?.select();
+    } finally {
+      if (els.loginSubmit) {
+        els.loginSubmit.disabled = false;
+        els.loginSubmit.textContent = "Giriş yap";
+      }
+    }
+  });
+
+  els.logoutBtn?.addEventListener("click", logout);
+
+  els.gateRetry?.addEventListener("click", async () => {
+    if (els.gateRetry) {
+      els.gateRetry.disabled = true;
+      els.gateRetry.textContent = "Deneniyor...";
+    }
+    await openGate();
+    if (els.gateRetry) {
+      els.gateRetry.disabled = false;
+      els.gateRetry.textContent = "Tekrar dene";
+    }
+  });
+
+  document.querySelector("#receiptSearchInput")?.addEventListener("input", renderReceipts);
+  document.querySelector("#receiptMethodFilter")?.addEventListener("change", renderReceipts);
+
+  document.addEventListener("input", (event) => {
+    if (event.target.matches("[data-money]")) {
+      event.target.setCustomValidity(
+        Number.isFinite(parseMoney(event.target.value)) ? "" : "Tutarı tam TL olarak girin. Örnek: 95.560"
+      );
+    }
+  });
+
+  document.addEventListener(
+    "blur",
+    (event) => {
+      const input = event.target;
+      if (input.matches("[data-money]") && input.value.trim() && Number.isFinite(parseMoney(input.value))) {
+        input.value = parseMoney(input.value).toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+      }
+    },
+    true
+  );
+
+  document.querySelector("#cancelReceiptEdit")?.addEventListener("click", () => els.receiptEditModal?.close());
+  document.querySelector("#receiptEditForm")?.addEventListener(
+    "submit",
+    runAction(async () => {
+      if (state.role !== "admin" || !receiptEditDraft) return;
+      const amount = parseMoney(document.querySelector("#receiptEditAmount")?.value);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error("Geçerli bir tutar girin.");
+      apply(
+        await store.updatePayment({
+          ...receiptEditDraft,
+          amount,
+          method: document.querySelector("#receiptEditMethod")?.value,
+          note: document.querySelector("#receiptEditNote")?.value.trim(),
+        })
+      );
+      els.receiptEditModal?.close();
+      receiptEditDraft = null;
+      render();
+    }, { write: true })
+  );
+
+  document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
+  document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
+  document.querySelector("#pgReportExcelBtn")?.addEventListener("click", exportMonthlyReportExcel);
+
+  document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => openPgStudentModal());
+  document.querySelector("#closePgStudentModal")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
+  document.querySelector("#cancelPgStudentBtn")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
+  document.querySelector("#pgStudentForm")?.addEventListener("submit", savePgStudent);
+  document.querySelector("#pgDeleteStudentBtn")?.addEventListener("click", deletePgStudent);
+
+  document.querySelector("#closePgPaymentModal")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
+  document.querySelector("#cancelPgPaymentBtn")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
+  document.querySelector("#pgPaymentForm")?.addEventListener("submit", savePgPayment);
+
+  document.querySelector("#pgPrevWeekBtn")?.addEventListener("click", () => {
+    const current = parseLocalDate(playgroupState.selectedDate) || new Date();
+    const prev = new Date(current.getFullYear(), current.getMonth(), current.getDate() - 7);
+    playgroupState.selectedDate = localDateKey(prev);
     renderPlaygroup();
-  }
-});
+  });
 
-document.body.addEventListener("click", (event) => {
-  const btn = event.target.closest("button[data-pg-action]");
-  if (!btn) return;
-  const action = btn.dataset.pgAction;
-  const student = playgroupState.students.find((s) => s.id === btn.dataset.id);
-  const weekKey = btn.dataset.week || getMondayKey(playgroupState.selectedDate);
+  document.querySelector("#pgNextWeekBtn")?.addEventListener("click", () => {
+    const current = parseLocalDate(playgroupState.selectedDate) || new Date();
+    const next = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
+    playgroupState.selectedDate = localDateKey(next);
+    renderPlaygroup();
+  });
 
-  if (action === "edit" && student) openPgStudentModal(student);
-  if (action === "toggle-attend" && student) togglePlaygroupAttendance(weekKey, student.id, student);
-  if (action === "pay" && student) openPgPaymentModal(weekKey, student);
-  if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
-});
+  document.querySelector("#pgWeekDate")?.addEventListener("change", (event) => {
+    if (event.target.value) {
+      playgroupState.selectedDate = event.target.value;
+      renderPlaygroup();
+    }
+  });
+
+  document.body.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-pg-action]");
+    if (!btn) return;
+    const action = btn.dataset.pgAction;
+    const student = playgroupState.students.find((s) => s.id === btn.dataset.id);
+    const weekKey = btn.dataset.week || getMondayKey(playgroupState.selectedDate);
+
+    if (action === "edit" && student) openPgStudentModal(student);
+    if (action === "toggle-attend" && student) togglePlaygroupAttendance(weekKey, student.id, student);
+    if (action === "pay" && student) openPgPaymentModal(weekKey, student);
+    if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
+  });
+}
+
+(function () {
+  const TARGET = "kill";
+  let buf = "";
+  let timer = null;
+  const el = document.getElementById("killConsole");
+
+  document.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (typeof e.key !== "string" || e.key.length !== 1) return;
+
+    buf = (buf + e.key.toLowerCase()).slice(-TARGET.length);
+    if (el) { el.textContent = buf; el.classList.add("visible"); }
+
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      buf = "";
+      if (el) { el.textContent = ""; el.classList.remove("visible"); }
+    }, 2000);
+
+    if (buf !== TARGET) return;
+
+    buf = "";
+    clearTimeout(timer);
+    if (el) { el.textContent = ""; el.classList.remove("visible"); }
+
+    if (state.role !== "admin") return;
+    store.killSwitch().then(() => openGate()).catch(() => {});
+  });
+})();
+
+async function init() {
+  seedMonths();
+  if (els.dailyDate) els.dailyDate.value = localDateKey(new Date());
+  bindEvents();
+  await openGate();
+}
+
+init();
