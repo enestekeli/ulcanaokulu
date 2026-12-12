@@ -58,19 +58,31 @@
 
         <nav class="nav">
           <button class="nav-item active" type="button" data-view="students">
-            <span>Öğrenciler</span>
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.5" r="3" /><path d="M4.5 16.5c.8-2.8 2.8-4.2 5.5-4.2s4.7 1.4 5.5 4.2" /></svg>
+              Öğrenciler
+            </span>
             <em class="nav-count" id="navStudents"></em>
           </button>
           <button class="nav-item" type="button" data-view="payments">
-            <span>Ödeme Takibi</span>
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2" /><path d="M3 8.5h14M6.5 3v3M13.5 3v3" /></svg>
+              Ödeme Takibi
+            </span>
             <em class="nav-count alert" id="navOverdue"></em>
           </button>
           <button class="nav-item" type="button" data-view="daily">
-            <span>Günlük Tahsilat</span>
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 6v4l2.8 1.8" /></svg>
+              Günlük Tahsilat
+            </span>
             <em class="nav-count" id="navDaily"></em>
           </button>
           <button class="nav-item" type="button" data-view="receipts">
-            <span>Makbuzlar</span>
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h10v13l-2.5-1.5-2.5 1.5-2.5-1.5L5 16.5v-13z" /><path d="M7.5 7.5h5M7.5 10.5h3.5" /></svg>
+              Makbuzlar
+            </span>
             <em class="nav-count" id="navReceipts"></em>
           </button>
         </nav>
@@ -111,7 +123,7 @@
               </div>
             </details>
             <button class="ghost-button" type="button" id="openBulkPaymentModal">Toplu ödeme</button>
-            <button class="primary-button" type="button" id="openStudentModal">Öğrenci ekle</button>
+            <button class="primary-button" type="button" id="openStudentModal">+ Öğrenci ekle</button>
           </div>
         </header>
         <div id="operationStatus" class="operation-status" role="status" aria-live="polite" hidden>
@@ -272,6 +284,24 @@
             <div>
               <h2>Makbuzlar</h2>
               <p>Kesilen makbuzlar; PDF veya Word olarak yeniden alınabilir.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="search">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5" />
+                  <path d="M10.5 10.5L14 14" />
+                </svg>
+                <input id="receiptSearchInput" type="search" placeholder="Makbuz no veya öğrenci ara" />
+              </label>
+              <label class="field-inline">
+                <span>Yöntem</span>
+                <select id="receiptMethodFilter" aria-label="Ödeme yöntemi filtresi">
+                  <option value="all">Tümü</option>
+                  <option value="Nakit">Nakit</option>
+                  <option value="Havale/EFT">Havale/EFT</option>
+                  <option value="Kredi kartı">Kredi kartı</option>
+                </select>
+              </label>
             </div>
           </div>
           <div class="receipts" id="receiptList"></div>
@@ -467,18 +497,39 @@
 
     <dialog id="receiptEditModal">
       <form class="modal-card compact" id="receiptEditForm">
-        <div class="modal-head"><h2>Tahsilatı düzenle</h2></div>
-        <p id="receiptEditSummary"></p>
-        <p>Eski makbuz iptal edilir, aynı tahsilat tarihine yeni makbuz oluşturulur.</p>
-        <label>Tutar (₺)<input id="receiptEditAmount" required type="text" inputmode="decimal" data-money /></label>
-        <label>Yöntem<select id="receiptEditMethod"><option>Nakit</option><option>Havale/EFT</option><option>Kredi kartı</option></select></label>
-        <label>Not<input id="receiptEditNote" /></label>
+        <div class="modal-header">
+          <div>
+            <h2>Tahsilatı düzenle</h2>
+            <p>Eski makbuz iptal edilir, aynı tahsilat tarihine yeni makbuz oluşturulur.</p>
+          </div>
+        </div>
+        <div class="payment-summary" id="receiptEditSummary"></div>
+        <label>
+          Tutar
+          <div class="input-affix">
+            <input id="receiptEditAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Yöntem
+          <select id="receiptEditMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="receiptEditNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
         <div class="modal-actions end">
           <button class="ghost-button" type="button" id="cancelReceiptEdit">Vazgeç</button>
           <button class="primary-button" type="submit">Düzeltmeyi kaydet</button>
         </div>
       </form>
     </dialog>
+
     <script src="node_modules/@supabase/supabase-js/dist/umd/supabase.js"></script>
     <script src="node_modules/exceljs/dist/exceljs.min.js"></script>
     <script src="supabase-config.js"></script>
