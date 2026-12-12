@@ -356,15 +356,16 @@
         <section class="panel hidden" id="pgReportView" aria-label="Rapor">
           <div class="panel-header">
             <div>
-              <h2>Aylık Tahsilat ve Ödemeyenler Raporu</h2>
-              <p>Anaokulu öğrencilerinin ay ay toplam tahsilatı ve ödemesini henüz yapmamış öğrencileri.</p>
+              <h2>Aylık Finansal ve Tahsilat Raporu</h2>
+              <p>Anaokulu öğrencilerinin ay ay planlanan tutarı, tahsilatı, kalan bakiyesi ve ödemeyen listesi.</p>
             </div>
             <div class="panel-tools">
               <label class="field-inline">
                 <span>Durum</span>
                 <select id="pgReportFilter" aria-label="Rapor filtresi">
                   <option value="all">Tüm aylar</option>
-                  <option value="unpaid_only">Ödemesi kalan aylar</option>
+                  <option value="unpaid_only">Borcu kalan aylar</option>
+                  <option value="paid_only">Tamamlanan aylar</option>
                 </select>
               </label>
             </div>
@@ -373,17 +374,20 @@
           <div class="summary-strip" id="pgReportSummary"></div>
 
           <div class="table-wrap">
-            <table>
+            <table class="pg-finance-table">
               <thead>
                 <tr>
-                  <th>Ay</th>
-                  <th class="num">Toplam Tahsilat</th>
+                  <th>Vade Ayı</th>
+                  <th class="num">Planlanan</th>
+                  <th class="num">Tahsil Edilen</th>
                   <th class="num">Kalan Borç</th>
-                  <th class="num">Ödemeyen Sayısı</th>
+                  <th class="pg-col-ratio">Tahsilat Oranı</th>
+                  <th class="num">Ödemeyen</th>
                   <th>Ödemesini Henüz Yapmamış Öğrenciler</th>
                 </tr>
               </thead>
               <tbody id="pgMonthlyReportRows"></tbody>
+              <tfoot id="pgMonthlyReportFoot"></tfoot>
             </table>
           </div>
         </section>
