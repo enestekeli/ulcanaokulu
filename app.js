@@ -2440,6 +2440,14 @@ const pgUiState = {
   reportFilter: "all",
 };
 
+function computeRowRemaining(item) {
+  const amount = Number(item?.amount || 0);
+  const paid = Number(item?.paidAmount ?? item?.paid_amount ?? 0);
+  const coreRem = typeof installmentRemaining === "function" ? Number(installmentRemaining(item) || 0) : 0;
+  const diffRem = Math.max(0, amount - paid);
+  return coreRem > 0 ? coreRem : diffRem;
+}
+
 function buildMonthlyTuitionReport() {
   const monthMap = new Map();
 
@@ -2461,16 +2469,17 @@ function buildMonthlyTuitionReport() {
 
   (state.students || []).forEach((student) => {
     (student.installments || []).forEach((item) => {
-      const dueYear = Number(item.dueYear || currentYear);
-      const monthIndex = Number(item.monthIndex ?? 0);
+      const dueYear = Number(item.dueYear || item.due_year || currentYear);
+      const rawMonthIdx = item.monthIndex ?? item.month_index;
+      const monthIndex = Number.isFinite(Number(rawMonthIdx)) ? Number(rawMonthIdx) : 0;
       const key = dueYear * 12 + monthIndex;
       const monthLabel = `${item.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
       const bucket = ensureMonthBucket(key, monthLabel);
 
       const amount = Number(item.amount || 0);
-      const paid = Number(item.paidAmount || 0);
-      const rem = installmentRemaining(item);
-      const st = installmentStatus(item);
+      const paid = Number(item.paidAmount ?? item.paid_amount ?? 0);
+      const rem = computeRowRemaining(item);
+      const st = rem <= 0 ? "paid" : installmentStatus(item);
 
       bucket.planned += amount;
       bucket.collectedFromInstallments += paid;
@@ -2569,17 +2578,18 @@ function getFilteredMonthlyReportMonths() {
     .map((m) => {
       if (filterVal === "up_to_current_unpaid") {
         if (m.key > nowKey) return null;
-        const unpaidRows = m.items.filter((row) => row.remaining > 0);
+        const unpaidRows = m.items.filter((row) => Number(row.remaining || 0) > 0);
         if (!unpaidRows.length) return null;
         return { ...m, filteredItems: unpaidRows };
       }
       if (filterVal === "unpaid_only") {
-        const unpaidRows = m.items.filter((row) => row.remaining > 0);
-        if (!unpaidRows.length && m.remaining <= 0) return null;
+        const unpaidRows = m.items.filter((row) => Number(row.remaining || 0) > 0);
+        if (!unpaidRows.length) return null;
         return { ...m, filteredItems: unpaidRows };
       }
       if (filterVal === "paid_only") {
-        if (!(m.unpaidCount === 0 && m.remaining === 0 && m.planned > 0)) return null;
+        const allPaid = m.items.length > 0 && m.items.every((row) => Number(row.remaining || 0) <= 0);
+        if (!allPaid) return null;
         return { ...m, filteredItems: m.items };
       }
       return { ...m, filteredItems: m.items };
@@ -2598,16 +2608,16 @@ function renderPlaygroupMonthlyReport() {
   const activeScopeMonths = filterVal === "all" ? allMonths : months;
 
   const totalPlanned = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.amount, 0),
+    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.amount || 0), 0),
     0
   );
-  const totalCollected = activeScopeMonths.reduce((sum, m) => sum + m.collected, 0);
+  const totalCollected = activeScopeMonths.reduce((sum, m) => sum + Number(m.collected || 0), 0);
   const totalRemaining = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.remaining, 0),
+    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.remaining || 0), 0),
     0
   );
   const totalUnpaidRows = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).filter((r) => r.remaining > 0).length,
+    (sum, m) => sum + (m.filteredItems || m.items).filter((r) => Number(r.remaining || 0) > 0).length,
     0
   );
 
@@ -2630,9 +2640,9 @@ function renderPlaygroupMonthlyReport() {
   blocksEl.innerHTML = months
     .map((m) => {
       const visibleRows = m.filteredItems || m.items;
-      const rowSumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
-      const rowSumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
-      const rowSumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
+      const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+      const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
+      const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
 
       const blockTitlePrefix = filterVal === "paid_only"
         ? "Tahsilatı Tamamlanan Liste"
@@ -2684,7 +2694,6 @@ function renderPlaygroupMonthlyReport() {
     })
     .join("");
 }
-
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const totalAmount = months.reduce(
