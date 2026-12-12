@@ -2314,3 +2314,195 @@ tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
     border-left: 0;
   }
 }
+
+/* ==============================================================
+   TASARIM İYİLEŞTİRME KATMANI (styles.css sonuna ekle)
+   ============================================================== */
+
+/* Kenar çubuğu ikonları ve yumuşak geçiş */
+.nav-item {
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nav-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.72;
+}
+
+.nav-item.active .nav-icon,
+.nav-item:hover .nav-icon {
+  opacity: 1;
+}
+
+/* Özet şeridi: 4 dengeli metrik + ilerleme çubuğu */
+.summary {
+  display: grid;
+  grid-template-columns: 1fr 240px;
+  align-items: center;
+  gap: 24px;
+  padding: 18px 20px;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
+}
+
+.summary-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.figure {
+  padding-right: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+
+.figure:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.figure + .figure::before {
+  display: none;
+}
+
+.figure strong {
+  font-size: 20px;
+}
+
+/* Yedekleme şeridi: ince, tek satırlık bilgi bandı */
+.backup-strip {
+  padding: 8px 14px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  background: var(--panel-alt);
+}
+
+.backup-strip > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.backup-strip span {
+  margin-top: 0;
+}
+
+/* Ana panellerde hafif derinlik */
+.panel {
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
+}
+
+/* Öğrenci tablosu: sakin "Ödeme al" butonları, gecikenlerde kırmızı vurgu */
+td.actions-cell .small-button.accent {
+  color: var(--ink);
+  background: #f2efe9;
+  border-color: var(--line-2);
+  font-weight: 600;
+}
+
+td.actions-cell .small-button.accent:hover:not(:disabled) {
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+tr.is-overdue td.actions-cell .small-button.accent {
+  color: #fff;
+  background: var(--bad);
+  border-color: var(--bad);
+}
+
+tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
+  background: #87281e;
+  border-color: #87281e;
+}
+
+/* Ödeme Takibi: "Ödenmeyen PDF" butonlarını sadeleştir */
+.group-head .group-pdf {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.group-head .group-pdf:hover {
+  border-color: var(--line-2);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+/* Makbuzlar: arama/filtre alanı ve tek satır aksiyon butonları */
+#receiptsView .search {
+  min-width: 240px;
+}
+
+#receiptMethodFilter {
+  min-width: 140px;
+}
+
+.receipt-row {
+  grid-template-columns:
+    minmax(125px, 0.9fr) minmax(135px, 1.1fr) minmax(90px, 0.7fr)
+    minmax(85px, 0.6fr) minmax(110px, 0.8fr) minmax(82px, 0.6fr) 210px;
+}
+
+.receipt-row .row-actions {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+/* Diyalog giriş animasyonu */
+dialog[open] {
+  animation: modalIn 0.16s ease-out;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 1080px) {
+  .summary {
+    grid-template-columns: 1fr;
+  }
+  .summary-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .figure:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  #receiptsView .panel-tools {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .receipt-row .row-actions {
+    flex-wrap: wrap;
+  }
+}
