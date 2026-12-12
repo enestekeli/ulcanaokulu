@@ -2649,6 +2649,180 @@ const playgroupState = {
   selectedDate: localDateKey(new Date()),
 };
 
+const pgUiState = {
+  subTab: "tracker",
+  reportFilter: "all",
+};
+
+function setPlaygroupSubTab(tabName) {
+  pgUiState.subTab = tabName === "report" ? "report" : "tracker";
+  const trackerPane = document.querySelector("#pgTrackerPane");
+  const reportPane = document.querySelector("#pgReportPane");
+  const trackerBtn = document.querySelector("#pgTabTracker");
+  const reportBtn = document.querySelector("#pgTabReport");
+
+  const isReport = pgUiState.subTab === "report";
+  if (trackerPane) trackerPane.classList.toggle("hidden", isReport);
+  if (reportPane) reportPane.classList.toggle("hidden", !isReport);
+  if (trackerBtn) trackerBtn.classList.toggle("active", !isReport);
+  if (reportBtn) reportBtn.classList.toggle("active", isReport);
+
+  ["#pgPrevWeekBtn", "#pgWeekDate", "#pgNextWeekBtn", "#pgAddStudentBtn"].forEach((sel) => {
+    const el = document.querySelector(sel);
+    if (el) el.hidden = isReport;
+  });
+
+  if (isReport) {
+    renderPlaygroupMonthlyReport();
+  }
+}
+
+function buildMonthlyTuitionReport() {
+  const monthMap = new Map();
+
+  (state.students || []).forEach((student) => {
+    (student.installments || []).forEach((item) => {
+      const dueYear = Number(item.dueYear || currentYear);
+      const monthIndex = Number(item.monthIndex ?? 0);
+      const key = dueYear * 12 + monthIndex;
+      const monthLabel = `${item.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
+
+      if (!monthMap.has(key)) {
+        monthMap.set(key, {
+          key,
+          label: monthLabel,
+          collected: 0,
+          remaining: 0,
+          unpaidByStudent: new Map(),
+        });
+      }
+
+      const bucket = monthMap.get(key);
+      const rem = installmentRemaining(item);
+      if (rem > 0) {
+        bucket.remaining += rem;
+        const prev = bucket.unpaidByStudent.get(student.id) || {
+          studentId: student.id,
+          name: student.name,
+          remaining: 0,
+        };
+        prev.remaining += rem;
+        bucket.unpaidByStudent.set(student.id, prev);
+      }
+    });
+  });
+
+  (state.receipts || []).forEach((receipt) => {
+    const items = Array.isArray(receipt.lineItems) && receipt.lineItems.length
+      ? receipt.lineItems
+      : [{
+          month: receipt.month,
+          dueYear: receipt.dueYear,
+          amount: receipt.amount,
+        }];
+
+    items.forEach((line) => {
+      const dueYear = Number(line.dueYear || receipt.dueYear || currentYear);
+      let monthIndex = monthNames.findIndex((m) => m === line.month);
+      if (monthIndex < 0 && receipt.month) {
+        monthIndex = monthNames.findIndex((m) => m === receipt.month);
+      }
+      if (monthIndex < 0) monthIndex = 0;
+
+      const key = dueYear * 12 + monthIndex;
+      const monthLabel = `${line.month || receipt.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
+
+      if (!monthMap.has(key)) {
+        monthMap.set(key, {
+          key,
+          label: monthLabel,
+          collected: 0,
+          remaining: 0,
+          unpaidByStudent: new Map(),
+        });
+      }
+
+      monthMap.get(key).collected += Number(line.amount || 0);
+    });
+  });
+
+  return [...monthMap.values()]
+    .sort((a, b) => a.key - b.key)
+    .map((bucket) => {
+      const unpaidStudents = [...bucket.unpaidByStudent.values()].sort((a, b) =>
+        a.name.localeCompare(b.name, "tr-TR")
+      );
+      return {
+        key: bucket.key,
+        label: bucket.label,
+        collected: bucket.collected,
+        remaining: bucket.remaining,
+        unpaidStudents,
+        unpaidCount: unpaidStudents.length,
+      };
+    });
+}
+
+function renderPlaygroupMonthlyReport() {
+  const summaryEl = document.querySelector("#pgReportSummary");
+  const rowsEl = document.querySelector("#pgMonthlyReportRows");
+  if (!summaryEl || !rowsEl) return;
+
+  const allMonths = buildMonthlyTuitionReport();
+  const filterVal = document.querySelector("#pgReportFilter")?.value || pgUiState.reportFilter;
+  pgUiState.reportFilter = filterVal;
+
+  const months = filterVal === "unpaid_only"
+    ? allMonths.filter((m) => m.unpaidCount > 0 || m.remaining > 0)
+    : allMonths;
+
+  const totalCollected = allMonths.reduce((sum, m) => sum + m.collected, 0);
+  const totalRemaining = allMonths.reduce((sum, m) => sum + m.remaining, 0);
+  const totalUnpaidEntries = allMonths.reduce((sum, m) => sum + m.unpaidCount, 0);
+
+  summaryEl.innerHTML = `
+    <div class="stat-card"><span>Raporlanan Ay</span><strong>${allMonths.length} ay</strong></div>
+    <div class="stat-card"><span>Toplam Tahsilat</span><strong>${currency(totalCollected)}</strong></div>
+    <div class="stat-card"><span>Toplam Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
+    <div class="stat-card"><span>Ödemeyen Kayıt</span><strong>${totalUnpaidEntries}</strong></div>
+  `;
+
+  if (!months.length) {
+    rowsEl.innerHTML = `
+      <tr>
+        <td colspan="5">
+          <div class="empty">
+            <strong>Raporlanacak aylık kayıt bulunamadı</strong>
+            <p>Seçili filtreye uygun aylık taksit veya tahsilat verisi yok.</p>
+          </div>
+        </td>
+      </tr>`;
+    return;
+  }
+
+  rowsEl.innerHTML = months
+    .map((m) => {
+      const unpaidChips = m.unpaidStudents.length
+        ? `<div class="pg-unpaid-list">${m.unpaidStudents
+            .map(
+              (u) =>
+                `<span class="pg-unpaid-chip"><strong>${escapeHtml(u.name)}</strong><span>${currency(u.remaining)}</span></span>`
+            )
+            .join("")}</div>`
+        : `<span class="status paid">Tamamı ödendi</span>`;
+
+      return `
+        <tr>
+          <td><strong>${escapeHtml(m.label)}</strong></td>
+          <td class="num"><span class="money ${m.collected ? "" : "zero"}">${currency(m.collected)}</span></td>
+          <td class="num"><span class="money ${m.remaining ? "due" : "zero"}">${currency(m.remaining)}</span></td>
+          <td class="num"><strong>${m.unpaidCount}</strong></td>
+          <td>${unpaidChips}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
 function getMondayKey(dateInput) {
   const date = parseLocalDate(dateInput) || new Date();
   const day = date.getDay();
@@ -3020,7 +3194,7 @@ function renderPlaygroup() {
     <div class="stat-card"><span>Ödeme alınan</span><strong>${paidCount}</strong></div>
     <div class="stat-card"><span>Haftalık tahsilat</span><strong>${currency(weekCollected)}</strong></div>
   `;
-  
+
   if (!playgroupState.students.length) {
     pgRowsEl.innerHTML = `
       <tr>
@@ -3031,6 +3205,7 @@ function renderPlaygroup() {
           </div>
         </td>
       </tr>`;
+    if (pgUiState.subTab === "report") renderPlaygroupMonthlyReport();
     return;
   }
 
@@ -3074,7 +3249,15 @@ function renderPlaygroup() {
         </tr>`;
     })
     .join("");
+
+  if (pgUiState.subTab === "report") {
+    renderPlaygroupMonthlyReport();
+  }
 }
+
+document.querySelector("#pgTabTracker")?.addEventListener("click", () => setPlaygroupSubTab("tracker"));
+document.querySelector("#pgTabReport")?.addEventListener("click", () => setPlaygroupSubTab("report"));
+document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
 
 document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => openPgStudentModal());
 document.querySelector("#closePgStudentModal")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
