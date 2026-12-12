@@ -2968,3 +2968,27 @@ dialog[open] {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.pg-month-rate-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-month-rate-tag.up {
+  color: #9a3412;
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.pg-month-rate-tag.down {
+  color: #15803d;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
