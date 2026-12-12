@@ -3010,6 +3010,108 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 
   return wb.xlsx.writeBuffer();
 }
+async function exportMonthlyReportPdf() {
+  const { months, filterLabel } = getFilteredMonthlyReportMonths();
+  const html = monthlyReportHtml(months, filterLabel);
+  const fileName = `aylik-finansal-rapor-${localDateKey(new Date())}.pdf`;
+
+  if (typeof window.tahsilatApi?.saveDailyPdf === "function") {
+    const result = await window.tahsilatApi.saveDailyPdf({ html, fileName });
+    if (result?.error) {
+      await window.tahsilatApi?.notify?.({
+        type: "error",
+        title: "PDF kaydedilemedi",
+        message: "Aylık rapor PDF'i oluşturulurken hata oluştu.",
+        detail: result.error,
+      });
+    }
+    return;
+  }
+
+  const win = window.open("", "_blank");
+  if (win) {
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
+}
+
+async function exportMonthlyReportExcel() {
+  const { months, filterLabel } = getFilteredMonthlyReportMonths();
+  const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
+
+  if (xlsxBuffer) {
+    const bytes = new Uint8Array(xlsxBuffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 1) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const base64 = btoa(binary);
+
+    if (typeof window.tahsilatApi?.saveBase64File === "function") {
+      await window.tahsilatApi.saveBase64File({
+        base64,
+        fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`,
+        title: "Aylık raporu Excel olarak kaydet",
+        filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
+      });
+      return;
+    }
+
+    const blob = new Blob([xlsxBuffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return;
+  }
+
+  const rows = [
+    ["Ay", "Ay Tahsilatı", "Kalan Borç", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
+  ];
+  months.forEach((m) => {
+    (m.filteredItems || m.items).forEach((r) => {
+      rows.push([
+        m.label,
+        m.collected,
+        m.remaining,
+        r.studentName,
+        r.typeLabel,
+        r.amount,
+        r.paid,
+        r.remaining,
+        r.statusText,
+      ]);
+    });
+  });
+
+  const csv = rows
+    .map((row) =>
+      row
+        .map((cell) => {
+          let value = String(cell ?? "");
+          if (typeof cell === "string" && /^[\s]*[=+@-]/.test(value)) value = "'" + value;
+          return `"${value.replaceAll('"', '""')}"`;
+        })
+        .join(";")
+    )
+    .join("\n");
+
+  await window.tahsilatApi?.saveFile?.({
+    content: `\ufeff${csv}`,
+    fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.csv`,
+    title: "Aylık raporu kaydet",
+    filters: [{ name: "Excel CSV", extensions: ["csv"] }],
+  });
+}
+
 async function exportMonthlyReportExcel() {
   const { months, filterLabel } = getFilteredMonthlyReportMonths();
   const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
