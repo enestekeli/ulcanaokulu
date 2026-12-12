@@ -3304,3 +3304,4 @@ document.body.addEventListener("click", (event) => {
   if (action === "pay" && student) openPgPaymentModal(weekKey, student);
   if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
 });
+document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
