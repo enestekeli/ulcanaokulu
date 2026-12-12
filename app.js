@@ -286,6 +286,7 @@ function render() {
   if (state.activeView === "daily") renderDailyCollections();
   if (state.activeView === "receipts") renderReceipts();
   if (state.activeView === "playgroup") renderPlaygroup();
+  if (state.activeView === "pgReport") renderPlaygroupMonthlyReport();
   applyPermissions();
 }
 
