@@ -1025,6 +1025,15 @@ async function saveStudent(event) {
   const installmentCount = Number(document.querySelector("#installmentCount").value);
   const editedInstallments = readInstallmentEditor();
 
+  if (!Number.isFinite(totalFee) || totalFee < 0) {
+    await window.tahsilatApi.notify({
+      type: "warning",
+      title: "Toplam tutar geçersiz",
+      message: "Toplam tutar sıfır veya pozitif bir sayı olmalı.",
+    });
+    return;
+  }
+
   if (!Number.isFinite(stationeryFee) || stationeryFee < 0) {
     await window.tahsilatApi.notify({
       type: "warning",
@@ -1044,58 +1053,44 @@ async function saveStudent(event) {
     return;
   }
 
-  const invalid = editedInstallments.find(
-    (item) => !Number.isFinite(item.amount) || item.amount < 0 || Number(item.amount) < Number(item.paidAmount || 0)
+  // Ödeme yapılmış aylarda tutar değişikliği isteniyorsa önce ödemenin silinmesini iste
+  const existingByKey = new Map(
+    (current?.installments || [])
+      .filter((item) => item.type !== "stationery")
+      .map((item) => [installmentEditorKey(item), item])
   );
-  if (invalid) {
-    await window.tahsilatApi.notify({
-      type: "warning",
-      title: "Taksit tutarı geçersiz",
-      message: `${installmentLabel(invalid)} taksiti ${currency(invalid.paidAmount)} ödenmiş görünüyor.`,
-      detail: "Taksit tutarı, o taksite daha önce işlenen ödeme tutarından düşük olamaz.",
-    });
-    return;
-  }
 
-  const installmentTotal = editedInstallments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  if (installmentTotal !== totalFee) {
+  const paidMonthConflict = editedInstallments.find((item) => {
+    const prev = existingByKey.get(installmentEditorKey(item));
+    const paid = Number(prev?.paidAmount ?? item.paidAmount ?? 0);
+    if (!(paid > 0)) return false;
+    const prevAmount = Number(prev?.amount ?? item.amount ?? 0);
+    return Number(item.amount) !== prevAmount;
+  });
+
+  if (paidMonthConflict) {
     await window.tahsilatApi.notify({
       type: "warning",
-      title: "Taksit toplamı tutmuyor",
-      message: `Taksitlerin toplamı ${currency(installmentTotal)}, öğrenci toplam tutarı ${currency(totalFee)}.`,
-      detail: "Kaydetmeden önce taksit tutarlarını toplam tutarla eşitleyin.",
+      title: "Önce o ayki ödemeyi silin",
+      message: `${installmentLabel(paidMonthConflict)} ayı için ödeme kaydı bulunuyor.`,
+      detail: "Bu ayın taksit tutarını değiştirebilmek için önce Makbuzlar veya Günlük Tahsilat ekranından ilgili ödemeyi silin.",
     });
     return;
   }
 
   const currentStationery = (current?.installments || []).find((item) => item.type === "stationery");
-  if (currentStationery && stationeryFee < Number(currentStationery.paidAmount || 0)) {
+  if (
+    currentStationery &&
+    Number(currentStationery.paidAmount || 0) > 0 &&
+    stationeryFee !== Number(currentStationery.amount || 0)
+  ) {
     await window.tahsilatApi.notify({
       type: "warning",
-      title: "Kırtasiye tutarı geçersiz",
-      message: `Kırtasiye için ${currency(currentStationery.paidAmount)} ödeme işlenmiş.`,
-      detail: "Kırtasiye tutarı, daha önce işlenen ödeme tutarından düşük olamaz.",
+      title: "Önce kırtasiye ödemesini silin",
+      message: "Kırtasiye kalemi için ödeme kaydı bulunuyor.",
+      detail: "Kırtasiye tutarını değiştirebilmek için önce ilgili ödemeyi silin.",
     });
     return;
-  }
-
-  const keepInstallments = Boolean(
-    current &&
-      current.totalFee === totalFee &&
-      current.installments.filter((item) => item.type !== "stationery").length === installmentCount &&
-      current.startMonth === startMonth
-  );
-
-  if (current && !keepInstallments) {
-    const paid = studentTotals(current).paid;
-    if (paid > 0) {
-      await window.tahsilatApi.notify({
-        type: "warning", title: "Ödenmiş taksitler korunmalı",
-        message: "Ödeme alınmış öğrencinin aylarını veya taksit sayısını değiştiremezsiniz.",
-        detail: "Mevcut taksitlerin tutarlarını düzenleyebilirsiniz.",
-      });
-      return;
-    }
   }
 
   const student = {
