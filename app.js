@@ -2804,22 +2804,31 @@ function renderPlaygroupMonthlyReport() {
 
   rowsEl.innerHTML = months
     .map((m) => {
-      const unpaidChips = m.unpaidStudents.length
-        ? `<div class="pg-unpaid-list">${m.unpaidStudents
+      const unpaidContent = m.unpaidStudents.length
+        ? `<div class="pg-unpaid-stack">${m.unpaidStudents
             .map(
               (u) =>
-                `<span class="pg-unpaid-chip"><strong>${escapeHtml(u.name)}</strong><span>${currency(u.remaining)}</span></span>`
+                `<div class="pg-unpaid-line"><span class="pg-unpaid-name">${escapeHtml(u.name)}</span><span class="pg-unpaid-amount">${currency(u.remaining)}</span></div>`
             )
             .join("")}</div>`
-        : `<span class="status paid">Tamamı ödendi</span>`;
+        : `<span class="pg-settled-pill">Tamamı ödendi</span>`;
+
+      const isComplete = m.ratio >= 100 && m.remaining === 0;
 
       return `
         <tr>
-          <td><strong>${escapeHtml(m.label)}</strong></td>
-          <td class="num"><span class="money ${m.collected ? "" : "zero"}">${currency(m.collected)}</span></td>
+          <td class="pg-month-cell">${escapeHtml(m.label)}</td>
+          <td class="num"><span class="money">${currency(m.planned)}</span></td>
+          <td class="num"><span class="money ${m.collected ? "pos" : "zero"}">${currency(m.collected)}</span></td>
           <td class="num"><span class="money ${m.remaining ? "due" : "zero"}">${currency(m.remaining)}</span></td>
+          <td>
+            <div class="pg-ratio-wrap">
+              <div class="pg-ratio-bar ${isComplete ? "complete" : ""}"><i style="width: ${m.ratio}%"></i></div>
+              <span class="pg-ratio-text">%${m.ratio}</span>
+            </div>
+          </td>
           <td class="num"><strong>${m.unpaidCount}</strong></td>
-          <td>${unpaidChips}</td>
+          <td>${unpaidContent}</td>
         </tr>`;
     })
     .join("");
