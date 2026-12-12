@@ -1189,7 +1189,7 @@ function renderPaymentSummary(student, installment) {
   document.querySelector("#paymentInstallmentId").value = installment.id;
   const amountInput = document.querySelector("#paymentAmount");
   amountInput.value = remaining || "";
-  amountInput.max = payableTotal;
+  amountInput.max = remaining;
   document.querySelector("#paymentMethod").value = "Nakit";
   document.querySelector("#paymentNote").value = "";
   [amountInput, document.querySelector("#paymentMethod"), document.querySelector("#paymentNote"), els.paymentForm.querySelector("button[type='submit']")].forEach((control) => {
@@ -1207,7 +1207,7 @@ function renderPaymentSummary(student, installment) {
       <div><span>Eğitim kalan</span><strong>${currency(categoryTotals.tuition.remaining)}</strong></div>
       <div><span>Kırtasiye kalan</span><strong>${currency(categoryTotals.stationery.remaining)}</strong></div>
     </div>
-    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Eğitim ödemelerinde ay, girilen tutarla kapanır; eksik veya fazla kısım sonraki açık aylara paylaştırılır.</p>
+    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Taksit tutarından az ödeme alınırsa kalan tutar aynı ayda borç olarak görünür; sonraki aylara kaymaz.</p>
   `;
 }
 
