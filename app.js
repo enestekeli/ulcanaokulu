@@ -2697,6 +2697,7 @@ function getWeekRecord(weekKey, studentId, student) {
     method: "",
     note: "",
     paidAt: "",
+    receiptNo: "",
   };
 }
 
@@ -2710,26 +2711,58 @@ function ensureWeekEntry(weekKey, studentId, student) {
       method: "",
       note: "",
       paidAt: "",
+      receiptNo: "",
     };
   }
   return playgroupState.weeks[weekKey][studentId];
 }
 
-function addOrEditPlaygroupStudent(existingStudent = null) {
-  const name = window.prompt("Öğrenci adı soyadı:", existingStudent?.name || "");
-  if (name === null) return;
-  const trimmedName = name.trim();
-  if (!trimmedName) return;
+function nextPlaygroupReceiptNo(weekKey) {
+  const year = String(weekKey || localDateKey(new Date())).slice(0, 4);
+  const prefix = `OG-${year}-`;
+  let maxSeq = 0;
+  Object.values(playgroupState.weeks || {}).forEach((weekMap) => {
+    Object.values(weekMap || {}).forEach((rec) => {
+      const no = String(rec?.receiptNo || "");
+      if (!no.startsWith(prefix)) return;
+      const seq = Number(no.slice(prefix.length));
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    });
+  });
+  return `${prefix}${String(maxSeq + 1).padStart(4, "0")}`;
+}
 
-  const parentInfo = window.prompt("Veli adı / telefon:", existingStudent?.parentInfo || "") ?? "";
-  const feeInput = window.prompt(
-    "Haftalık ücret (TL):",
-    existingStudent?.weeklyFee ? String(existingStudent.weeklyFee) : ""
-  );
-  if (feeInput === null) return;
-  const weeklyFee = parseMoney(feeInput);
+function openPgStudentModal(existingStudent = null) {
+  const modal = document.querySelector("#pgStudentModal");
+  const form = document.querySelector("#pgStudentForm");
+  if (!modal || !form) return;
+
+  form.reset();
+  document.querySelector("#pgStudentModalTitle").textContent = existingStudent
+    ? "Oyun grubu öğrencisini düzenle"
+    : "Oyun grubu öğrencisi ekle";
+  document.querySelector("#pgStudentId").value = existingStudent?.id || "";
+  document.querySelector("#pgStudentName").value = existingStudent?.name || "";
+  document.querySelector("#pgStudentParent").value = existingStudent?.parentInfo || "";
+  document.querySelector("#pgStudentFee").value = existingStudent?.weeklyFee
+    ? Number(existingStudent.weeklyFee).toLocaleString("tr-TR", { maximumFractionDigits: 2 })
+    : "";
+  document.querySelector("#pgDeleteStudentBtn").hidden = !existingStudent;
+
+  modal.showModal();
+  document.querySelector("#pgStudentName")?.focus();
+}
+
+async function savePgStudent(event) {
+  event.preventDefault();
+  const id = document.querySelector("#pgStudentId").value;
+  const name = document.querySelector("#pgStudentName").value.trim();
+  const parentInfo = document.querySelector("#pgStudentParent").value.trim();
+  const weeklyFee = parseMoney(document.querySelector("#pgStudentFee").value);
+
+  if (!name) return;
   if (!Number.isFinite(weeklyFee) || weeklyFee < 0) {
-    window.tahsilatApi?.notify?.({
+    await window.tahsilatApi?.notify?.({
       type: "warning",
       title: "Geçersiz ücret",
       message: "Haftalık ücret sıfır veya pozitif bir sayı olmalı.",
@@ -2737,24 +2770,55 @@ function addOrEditPlaygroupStudent(existingStudent = null) {
     return;
   }
 
-  if (existingStudent) {
-    existingStudent.name = trimmedName;
-    existingStudent.parentInfo = parentInfo.trim();
-    existingStudent.weeklyFee = weeklyFee;
+  loadPlaygroupData();
+  if (id) {
+    const existing = playgroupState.students.find((s) => s.id === id);
+    if (existing) {
+      existing.name = name;
+      existing.parentInfo = parentInfo;
+      existing.weeklyFee = weeklyFee;
+    }
   } else {
     playgroupState.students.unshift({
       id: uid("pg"),
-      name: trimmedName,
-      parentInfo: parentInfo.trim(),
+      name,
+      parentInfo,
       weeklyFee,
     });
   }
 
   savePlaygroupData();
+  document.querySelector("#pgStudentModal")?.close();
+  renderPlaygroup();
+}
+
+async function deletePgStudent() {
+  const id = document.querySelector("#pgStudentId").value;
+  const student = playgroupState.students.find((s) => s.id === id);
+  if (!student) return;
+
+  const approved = await window.tahsilatApi?.confirm?.({
+    title: "Kaydı sil",
+    message: `${student.name} oyun grubu listesinden silinsin mi?`,
+    detail: "Haftalık katılım ve ödeme kayıtları da kaldırılır.",
+    confirmLabel: "Sil",
+    danger: true,
+  });
+  if (!approved) return;
+
+  loadPlaygroupData();
+  playgroupState.students = playgroupState.students.filter((s) => s.id !== id);
+  Object.keys(playgroupState.weeks || {}).forEach((wk) => {
+    if (playgroupState.weeks[wk]?.[id]) delete playgroupState.weeks[wk][id];
+  });
+
+  savePlaygroupData();
+  document.querySelector("#pgStudentModal")?.close();
   renderPlaygroup();
 }
 
 function togglePlaygroupAttendance(weekKey, studentId, student) {
+  loadPlaygroupData();
   const entry = ensureWeekEntry(weekKey, studentId, student);
   entry.attended = !entry.attended;
   if (!Number.isFinite(Number(entry.fee)) || Number(entry.fee) <= 0) {
@@ -2764,22 +2828,50 @@ function togglePlaygroupAttendance(weekKey, studentId, student) {
   renderPlaygroup();
 }
 
-function takePlaygroupPayment(weekKey, student) {
-  const entry = ensureWeekEntry(weekKey, student.id, student);
-  entry.attended = true;
-  const fee = Number(entry.fee ?? student.weeklyFee ?? 0);
-  const alreadyPaid = Number(entry.paid || 0);
-  const suggested = Math.max(fee - alreadyPaid, 0) || fee;
+function openPgPaymentModal(weekKey, student) {
+  const modal = document.querySelector("#pgPaymentModal");
+  const form = document.querySelector("#pgPaymentForm");
+  if (!modal || !form || !student) return;
 
-  const amountStr = window.prompt(
-    `${student.name} (${getWeekRangeLabel(weekKey)})\nHaftalık ücret: ${currency(fee)} · Ödenen: ${currency(alreadyPaid)}\nAlınacak ödeme tutarı (TL):`,
-    String(suggested)
-  );
-  if (amountStr === null) return;
+  loadPlaygroupData();
+  const rec = getWeekRecord(weekKey, student.id, student);
+  const fee = Number(rec.fee ?? student.weeklyFee ?? 0);
+  const alreadyPaid = Number(rec.paid || 0);
+  const remaining = Math.max(fee - alreadyPaid, 0);
+  const suggested = remaining > 0 ? remaining : fee;
 
-  const amount = parseMoney(amountStr);
+  form.reset();
+  document.querySelector("#pgPayStudentId").value = student.id;
+  document.querySelector("#pgPayWeekKey").value = weekKey;
+  document.querySelector("#pgPayAmount").value = suggested > 0
+    ? suggested.toLocaleString("tr-TR", { maximumFractionDigits: 2 })
+    : "";
+  document.querySelector("#pgPayMethod").value = rec.method || "Nakit";
+  document.querySelector("#pgPayNote").value = rec.note || "";
+
+  document.querySelector("#pgPaymentSummary").innerHTML = `
+    <strong>${escapeHtml(student.name)}</strong>
+    <p>Hafta: ${escapeHtml(getWeekRangeLabel(weekKey))} · Veli: ${escapeHtml(student.parentInfo || "—")}</p>
+    <div class="payment-balance-grid">
+      <div><span>Haftalık ücret</span><strong>${currency(fee)}</strong></div>
+      <div><span>Bu hafta ödenen</span><strong>${currency(alreadyPaid)}</strong></div>
+    </div>
+  `;
+
+  modal.showModal();
+  document.querySelector("#pgPayAmount")?.focus();
+}
+
+async function savePgPayment(event) {
+  event.preventDefault();
+  const studentId = document.querySelector("#pgPayStudentId").value;
+  const weekKey = document.querySelector("#pgPayWeekKey").value || getMondayKey(playgroupState.selectedDate);
+  const amount = parseMoney(document.querySelector("#pgPayAmount").value);
+  const method = document.querySelector("#pgPayMethod").value || "Nakit";
+  const note = document.querySelector("#pgPayNote").value.trim();
+
   if (!Number.isFinite(amount) || amount <= 0) {
-    window.tahsilatApi?.notify?.({
+    await window.tahsilatApi?.notify?.({
       type: "warning",
       title: "Geçersiz tutar",
       message: "Ödeme tutarı sıfırdan büyük olmalı.",
@@ -2787,13 +2879,112 @@ function takePlaygroupPayment(weekKey, student) {
     return;
   }
 
-  const method = window.prompt("Ödeme yöntemi (Nakit / Havale/EFT / Kredi kartı):", entry.method || "Nakit") ?? "Nakit";
-  entry.paid = alreadyPaid + amount;
-  entry.method = method.trim() || "Nakit";
+  loadPlaygroupData();
+  const student = playgroupState.students.find((s) => s.id === studentId);
+  if (!student) return;
+
+  const entry = ensureWeekEntry(weekKey, student.id, student);
+  entry.attended = true;
+  if (!Number.isFinite(Number(entry.fee)) || Number(entry.fee) <= 0) {
+    entry.fee = Number(student.weeklyFee || 0);
+  }
+  entry.paid = Number(entry.paid || 0) + amount;
+  entry.method = method;
+  entry.note = note;
   entry.paidAt = localDateLabel(new Date());
+  if (!entry.receiptNo) entry.receiptNo = nextPlaygroupReceiptNo(weekKey);
 
   savePlaygroupData();
+  document.querySelector("#pgPaymentModal")?.close();
   renderPlaygroup();
+  await savePlaygroupReceiptPdf(weekKey, student, { ...entry, lastPaymentAmount: amount });
+}
+
+function playgroupReceiptHtml(weekKey, student, rec) {
+  const receiptNo = rec.receiptNo || nextPlaygroupReceiptNo(weekKey);
+  const paidDate = rec.paidAt || localDateLabel(new Date());
+  const fee = Number(rec.fee ?? student.weeklyFee ?? 0);
+  const paid = Number(rec.paid || 0);
+  const paidNow = Number(rec.lastPaymentAmount ?? paid);
+
+  return `
+    <!doctype html>
+    <html lang="tr">
+      <head>
+        <meta charset="UTF-8">
+        <title>${escapeHtml(receiptNo)}</title>
+        <style>
+          @page { size: A4; margin: 18mm; }
+          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
+          .receipt { border: 1px solid #d8dde6; padding: 34px; }
+          .top { display: flex; justify-content: space-between; gap: 24px; border-bottom: 2px solid #151922; padding-bottom: 22px; }
+          h1 { margin: 0; font-size: 28px; }
+          .number { text-align: right; color: #596273; }
+          .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 28px 0; }
+          .box { border: 1px solid #d8dde6; padding: 16px; }
+          span { display: block; color: #596273; font-size: 12px; margin-bottom: 5px; }
+          strong { font-size: 17px; }
+          .amount { background: #151922; color: white; padding: 20px; margin: 22px 0; }
+          .amount span { color: #cfd6e4; }
+          .amount strong { font-size: 28px; }
+          .sign { margin-top: 64px; display: flex; justify-content: flex-end; }
+          .sign div { width: 220px; border-top: 1px solid #151922; padding-top: 10px; text-align: center; }
+        </style>
+      </head>
+      <body>
+        <section class="receipt">
+          <div class="top">
+            <div>
+              <h1>Oyun Grubu Ödeme Dekontu</h1>
+              <p>Haftalık katılım ve tahsilat kaydı</p>
+            </div>
+            <div class="number">
+              <p><strong>${escapeHtml(receiptNo)}</strong></p>
+              <p>${escapeHtml(paidDate)}</p>
+            </div>
+          </div>
+          <div class="grid">
+            <div class="box"><span>Öğrenci</span><strong>${escapeHtml(student.name)}</strong></div>
+            <div class="box"><span>Hafta</span><strong>${escapeHtml(getWeekRangeLabel(weekKey))}</strong></div>
+            <div class="box"><span>Veli / Telefon</span><strong>${escapeHtml(student.parentInfo || "-")}</strong></div>
+            <div class="box"><span>Ödeme yöntemi</span><strong>${escapeHtml(rec.method || "Nakit")}</strong></div>
+            <div class="box"><span>Haftalık ücret / Toplam ödenen</span><strong>${currency(fee)} / ${currency(paid)}</strong></div>
+            <div class="box"><span>Not</span><strong>${escapeHtml(rec.note || "-")}</strong></div>
+          </div>
+          <div class="amount"><span>Tahsil edilen tutar</span><strong>${currency(paidNow)}</strong></div>
+          <div class="sign"><div>Yetkili imza</div></div>
+        </section>
+      </body>
+    </html>
+  `;
+}
+
+async function savePlaygroupReceiptPdf(weekKey, student, recOverride = null) {
+  loadPlaygroupData();
+  const rec = recOverride || getWeekRecord(weekKey, student.id, student);
+  const baseName = fileSafeName(`${student.name}-oyun-grubu-${weekKey}`).toLocaleLowerCase("tr-TR");
+  const html = playgroupReceiptHtml(weekKey, student, rec);
+
+  if (typeof window.tahsilatApi?.saveReceiptPdf === "function") {
+    const result = await window.tahsilatApi.saveReceiptPdf({ html, fileName: `${baseName}.pdf` });
+    if (result?.error) {
+      await window.tahsilatApi?.notify?.({
+        type: "error",
+        title: "Dekont kaydedilemedi",
+        message: "PDF oluşturulurken hata oluştu.",
+        detail: result.error,
+      });
+    }
+    return;
+  }
+
+  const win = window.open("", "_blank");
+  if (win) {
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    win.print();
+  }
 }
 
 function renderPlaygroup() {
@@ -2876,6 +3067,8 @@ function renderPlaygroup() {
                 data-pg-action="pay" data-week="${weekKey}" data-id="${student.id}">Ödeme al</button>
               <button class="small-button" type="button"
                 data-pg-action="edit" data-id="${student.id}">Düzenle</button>
+              <button class="small-button" type="button"
+                data-pg-action="receipt" data-week="${weekKey}" data-id="${student.id}" ${paid > 0 ? "" : "disabled"}>Dekont</button>
             </div>
           </td>
         </tr>`;
@@ -2883,7 +3076,15 @@ function renderPlaygroup() {
     .join("");
 }
 
-document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => addOrEditPlaygroupStudent());
+document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => openPgStudentModal());
+document.querySelector("#closePgStudentModal")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
+document.querySelector("#cancelPgStudentBtn")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
+document.querySelector("#pgStudentForm")?.addEventListener("submit", savePgStudent);
+document.querySelector("#pgDeleteStudentBtn")?.addEventListener("click", deletePgStudent);
+
+document.querySelector("#closePgPaymentModal")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
+document.querySelector("#cancelPgPaymentBtn")?.addEventListener("click", () => document.querySelector("#pgPaymentModal")?.close());
+document.querySelector("#pgPaymentForm")?.addEventListener("submit", savePgPayment);
 
 document.querySelector("#pgPrevWeekBtn")?.addEventListener("click", () => {
   const current = parseLocalDate(playgroupState.selectedDate) || new Date();
@@ -2913,7 +3114,8 @@ document.body.addEventListener("click", (event) => {
   const student = playgroupState.students.find((s) => s.id === btn.dataset.id);
   const weekKey = btn.dataset.week || getMondayKey(playgroupState.selectedDate);
 
-  if (action === "edit" && student) addOrEditPlaygroupStudent(student);
+  if (action === "edit" && student) openPgStudentModal(student);
   if (action === "toggle-attend" && student) togglePlaygroupAttendance(weekKey, student.id, student);
-  if (action === "pay" && student) takePlaygroupPayment(weekKey, student);
+  if (action === "pay" && student) openPgPaymentModal(weekKey, student);
+  if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
 });
