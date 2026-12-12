@@ -321,24 +321,6 @@ const AppCore = (() => {
       }
     });
   }
-    if (!adjustable.length) return;
-
-    const adjustableSet = new Set(adjustable);
-    const fixedTotal = installments
-      .filter((item) => item.type !== "stationery" && !adjustableSet.has(item))
-      .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const targetTotal = Math.max(Number(student.totalFee || 0) - fixedTotal, 0);
-    const paidMinimum = adjustable.reduce((sum, item) => sum + Number(item.paidAmount || 0), 0);
-    let remainingDraft = Math.max(targetTotal - paidMinimum, 0);
-    const base = Math.floor(remainingDraft / adjustable.length);
-    let remainder = remainingDraft - base * adjustable.length;
-
-    adjustable.forEach((item) => {
-      const paidAmount = Number(item.paidAmount || 0);
-      item.amount = paidAmount + base + (remainder > 0 ? 1 : 0);
-      remainder -= 1;
-    });
-  }
 
   function fileSafeName(value) {
     return String(value)
@@ -347,7 +329,7 @@ const AppCore = (() => {
       .replace(/[^a-zA-Z0-9_-]+/g, "-")
       .replace(/-+/g, "-")
       .replace(/^-+|-+$/g, "");
-}
+  }
 
   function receiptFileBase(receipt) {
     return fileSafeName(`${receipt.studentName}-${receipt.period || `${receipt.month}-${receipt.dueYear || ""}`}`).toLocaleLowerCase("tr-TR");
