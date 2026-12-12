@@ -2616,7 +2616,8 @@ async function init() {
   els.dailyDate.value = localDateKey(new Date());
   await openGate();
 }
-
+document.querySelector("#receiptSearchInput")?.addEventListener("input", renderReceipts);
+document.querySelector("#receiptMethodFilter")?.addEventListener("change", renderReceipts);
 init();
 
 document.addEventListener("input", event => {
