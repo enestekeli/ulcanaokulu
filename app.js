@@ -1053,42 +1053,40 @@ async function saveStudent(event) {
     return;
   }
 
-  // Ödeme yapılmış aylarda tutar değişikliği isteniyorsa önce ödemenin silinmesini iste
   const existingByKey = new Map(
     (current?.installments || [])
       .filter((item) => item.type !== "stationery")
       .map((item) => [installmentEditorKey(item), item])
   );
 
-  const paidMonthConflict = editedInstallments.find((item) => {
+  // Ödeme yapılmış ayda yeni tutar, o aya kadar ödenen tutarın altındaysa hata ver.
+  const belowPaidInstallment = editedInstallments.find((item) => {
     const prev = existingByKey.get(installmentEditorKey(item));
     const paid = Number(prev?.paidAmount ?? item.paidAmount ?? 0);
     if (!(paid > 0)) return false;
-    const prevAmount = Number(prev?.amount ?? item.amount ?? 0);
-    return Number(item.amount) !== prevAmount;
+    return !Number.isFinite(item.amount) || Number(item.amount) < paid;
   });
 
-  if (paidMonthConflict) {
+  if (belowPaidInstallment) {
+    const prev = existingByKey.get(installmentEditorKey(belowPaidInstallment));
+    const paid = Number(prev?.paidAmount ?? belowPaidInstallment.paidAmount ?? 0);
     await window.tahsilatApi.notify({
       type: "warning",
-      title: "Önce o ayki ödemeyi silin",
-      message: `${installmentLabel(paidMonthConflict)} ayı için ödeme kaydı bulunuyor.`,
-      detail: "Bu ayın taksit tutarını değiştirebilmek için önce Makbuzlar veya Günlük Tahsilat ekranından ilgili ödemeyi silin.",
+      title: "Tutar ödenen tutarın altında",
+      message: `${installmentLabel(belowPaidInstallment)} taksiti için ${currency(paid)} ödeme alınmış.`,
+      detail: `Bu taksit tutarı en az ${currency(paid)} olmalı. Daha düşük bir tutar girmek isterseniz önce ilgili ödemeyi silin.`,
     });
     return;
   }
 
   const currentStationery = (current?.installments || []).find((item) => item.type === "stationery");
-  if (
-    currentStationery &&
-    Number(currentStationery.paidAmount || 0) > 0 &&
-    stationeryFee !== Number(currentStationery.amount || 0)
-  ) {
+  const paidStationery = Number(currentStationery?.paidAmount || 0);
+  if (currentStationery && paidStationery > 0 && stationeryFee < paidStationery) {
     await window.tahsilatApi.notify({
       type: "warning",
-      title: "Önce kırtasiye ödemesini silin",
-      message: "Kırtasiye kalemi için ödeme kaydı bulunuyor.",
-      detail: "Kırtasiye tutarını değiştirebilmek için önce ilgili ödemeyi silin.",
+      title: "Kırtasiye tutarı ödenen tutarın altında",
+      message: `Kırtasiye için ${currency(paidStationery)} ödeme alınmış.`,
+      detail: `Kırtasiye tutarı en az ${currency(paidStationery)} olmalı. Daha düşük bir tutar girmek isterseniz önce ilgili ödemeyi silin.`,
     });
     return;
   }
