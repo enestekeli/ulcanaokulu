@@ -2,6 +2,90 @@
   if (window.tahsilatApi) return;
 
   const MAX_EXCEL_SIZE = 20 * 1024 * 1024;
+  const FX_CACHE_STORAGE_KEY = "ulc_fx_usd_try_cache_v1";
+
+  function loadFxCache() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FX_CACHE_STORAGE_KEY) || "null");
+      return raw && typeof raw === "object" ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveFxCache(cache) {
+    try {
+      localStorage.setItem(FX_CACHE_STORAGE_KEY, JSON.stringify(cache || {}));
+    } catch {
+      // Depolama kotası aşılırsa yoksay
+    }
+  }
+
+  function resolveLookupDate(year, monthIndex) {
+    const now = new Date();
+    const targetYear = Number(year) || now.getFullYear();
+    const targetMonth = Number.isFinite(Number(monthIndex)) ? Number(monthIndex) : now.getMonth();
+
+    const isCurrentMonth = targetYear === now.getFullYear() && targetMonth === now.getMonth();
+    if (isCurrentMonth) {
+      return now.toISOString().slice(0, 10);
+    }
+
+    // Geçmiş/gelecek ay için ilgili ayın son gününü bulur (0-tabanlı ay)
+    const lastDay = new Date(targetYear, targetMonth + 1, 0);
+    const y = lastDay.getFullYear();
+    const m = String(lastDay.getMonth() + 1).padStart(2, "0");
+    const d = String(lastDay.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  async function fetchUsdTryRateFromWeb({ year, monthIndex } = {}) {
+    const targetYear = Number(year);
+    const targetMonth = Number(monthIndex);
+    if (!Number.isFinite(targetYear) || !Number.isFinite(targetMonth)) return null;
+
+    const monthKey = `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}`;
+    const cache = loadFxCache();
+    const now = new Date();
+    const isCurrentMonth = targetYear === now.getFullYear() && targetMonth === now.getMonth();
+    const todayKey = now.toISOString().slice(0, 10);
+
+    // Geçmiş aylar için önbellekteki kur sabit kalır; cari ay için aynı gün önbelleğini kullan
+    if (!isCurrentMonth && Number(cache[monthKey]?.rate) > 0) {
+      return Number(cache[monthKey].rate);
+    }
+    if (isCurrentMonth && cache[monthKey]?.fetchedDay === todayKey && Number(cache[monthKey]?.rate) > 0) {
+      return Number(cache[monthKey].rate);
+    }
+
+    const lookupDate = resolveLookupDate(targetYear, targetMonth);
+    const endpoints = [
+      `https://api.frankfurter.app/${lookupDate}?from=USD&to=TRY`,
+      `https://api.frankfurter.dev/v1/${lookupDate}?base=USD&symbols=TRY`,
+    ];
+
+    for (const url of endpoints) {
+      try {
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) continue;
+        const data = await response.json();
+        const rate = Number(data?.rates?.TRY);
+        if (Number.isFinite(rate) && rate > 0) {
+          cache[monthKey] = {
+            rate,
+            date: data?.date || lookupDate,
+            fetchedDay: todayKey,
+          };
+          saveFxCache(cache);
+          return rate;
+        }
+      } catch {
+        // Sonraki kaynağa geç
+      }
+    }
+
+    return Number(cache[monthKey]?.rate) > 0 ? Number(cache[monthKey].rate) : null;
+  }
 
   function safeFileName(value, fallback) {
     const raw = String(value || fallback || "dosya").trim();
@@ -33,8 +117,6 @@
     printWindow.document.write(html);
     printWindow.document.close();
     printWindow.document.title = title || "Yazdır";
-    // print() tarayıcıda engelleyici çalışır; load ve zamanlayıcı yolunun ikisi
-    // de tetiklenirse ilk diyalog kapanınca ikincisi açılıyordu. Tek sefer.
     let printed = false;
     const printOnce = () => {
       if (printed) return;
@@ -56,14 +138,11 @@
       input.type = "file";
       input.accept = accept || "";
       input.style.display = "none";
-      // Dosya diyaloğu 1 sn'den uzun açık kalınca input DOM'dan kaldırılıyor ve
-      // bazı tarayıcılarda change olayı hiç gelmiyordu. Seçim bitince kaldır.
       const finish = () => {
         resolve(input.files?.[0] || null);
         input.remove();
       };
       input.addEventListener("change", finish, { once: true });
-      // Diyalog iptal edilirse modern tarayıcılar "cancel" yollar; söz askıda kalmasın.
       input.addEventListener("cancel", finish, { once: true });
       document.body.appendChild(input);
       input.click();
@@ -82,10 +161,8 @@
     return value;
   }
 
-  // Başlık eşleşmesi büyük/küçük harf ve Türkçe karakter farkına takılmasın
-  // ("ÖĞRENCİ ADI", "Ogrenci adi" vb. da kabul edilir).
   function isStudentNameHeader(value) {
-    const text = String(value ?? "").trim().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    const text = String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .replace(/ı/g, "i").replace(/İ/g, "I").toLowerCase().replace(/\s+/g, " ");
     return text === "ogrenci adi";
   }
@@ -113,7 +190,6 @@
       if (!header) return;
       if (headers.includes(header)) throw new Error("Excel dosyasında aynı başlık birden fazla kez var.");
       if (col > 50) throw new Error("Excel dosyasında çok fazla sütun var.");
-      // Gevşek eşleşen ad başlığı kanonik ada çevrilir (bkz. excel-worker.js).
       headers[col] = isStudentNameHeader(header) ? "Öğrenci Adı" : header;
     });
 
@@ -258,6 +334,10 @@
 
   window.tahsilatApi = {
     platform: "web",
+
+    async fetchMonthlyUsdRate(params) {
+      return fetchUsdTryRateFromWeb(params);
+    },
 
     async saveReceiptPdf({ html, fileName }) {
       try {
