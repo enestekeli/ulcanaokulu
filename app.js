@@ -2653,6 +2653,39 @@ function renderPlaygroupMonthlyReport() {
     (sum, m) => sum + (m.filteredItems || m.items).filter((r) => Number(r.remaining || 0) > 0).length,
     0
   );
+  const PG_USD_RATES_KEY = "ulc_monthly_usd_rates_v1";
+
+function loadMonthlyUsdRates() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PG_USD_RATES_KEY) || "null");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMonthlyUsdRates(rates) {
+  localStorage.setItem(PG_USD_RATES_KEY, JSON.stringify(rates || {}));
+}
+
+function getMonthUsdRate(monthKey, ratesMap = loadMonthlyUsdRates()) {
+  const val = Number(ratesMap?.[String(monthKey)]);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+function formatUsdRate(val) {
+  if (!Number.isFinite(Number(val)) || Number(val) <= 0) return "—";
+  return `${Number(val).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}
+
+function computeUsdRateDelta(monthRate, currentRate) {
+  if (!Number.isFinite(monthRate) || monthRate <= 0 || !Number.isFinite(currentRate) || currentRate <= 0) {
+    return null;
+  }
+  const diffTl = currentRate - monthRate;
+  const pct = ((currentRate - monthRate) / monthRate) * 100;
+  return { diffTl, pct };
+}
 
   summaryEl.innerHTML = `
     <div class="stat-card"><span>Planlanan Tutar</span><strong>${currency(totalPlanned)}</strong></div>
