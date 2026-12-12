@@ -2631,6 +2631,103 @@ function getFilteredMonthlyReportMonths() {
 
   return { allMonths, months, filterLabel, filterVal };
 }
+
+function renderPlaygroupMonthlyReport() {
+  const summaryEl = document.querySelector("#pgReportSummary");
+  const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
+  if (!summaryEl || !blocksEl) return;
+
+  const { allMonths, months, filterVal } = getFilteredMonthlyReportMonths();
+  const activeScopeMonths = filterVal === "all" ? allMonths : months;
+
+  const totalPlanned = activeScopeMonths.reduce(
+    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.amount || 0), 0),
+    0
+  );
+  const totalCollected = activeScopeMonths.reduce((sum, m) => sum + Number(m.collected || 0), 0);
+  const totalRemaining = activeScopeMonths.reduce(
+    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.remaining || 0), 0),
+    0
+  );
+  const totalUnpaidRows = activeScopeMonths.reduce(
+    (sum, m) => sum + (m.filteredItems || m.items).filter((r) => Number(r.remaining || 0) > 0).length,
+    0
+  );
+
+  summaryEl.innerHTML = `
+    <div class="stat-card"><span>Planlanan Tutar</span><strong>${currency(totalPlanned)}</strong></div>
+    <div class="stat-card"><span>Ay Bazlı Tahsilat</span><strong class="pos">${currency(totalCollected)}</strong></div>
+    <div class="stat-card"><span>Kalan Borç</span><strong class="due">${currency(totalRemaining)}</strong></div>
+    <div class="stat-card"><span>Ödenmeyen Kalem</span><strong>${totalUnpaidRows}</strong></div>
+  `;
+
+  if (!months.length) {
+    blocksEl.innerHTML = `
+      <div class="empty">
+        <strong>Raporlanacak kayıt bulunamadı</strong>
+        <p>Seçili filtreye uygun aylık taksit kaydı bulunmuyor.</p>
+      </div>`;
+    return;
+  }
+
+  blocksEl.innerHTML = months
+    .map((m) => {
+      const visibleRows = m.filteredItems || m.items;
+      const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+      const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
+      const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
+
+      const blockTitlePrefix = filterVal === "paid_only"
+        ? "Tahsilatı Tamamlanan Liste"
+        : "Ödenmeyen Taksit Listesi";
+
+      const bodyHtml = visibleRows.length
+        ? visibleRows
+            .map((r) => `
+              <tr>
+                <td>${escapeHtml(r.studentName)}</td>
+                <td>${escapeHtml(r.typeLabel)}</td>
+                <td class="num">${currency(r.amount)}</td>
+                <td class="num">${currency(r.paid)}</td>
+                <td class="num"><strong>${currency(r.remaining)}</strong></td>
+                <td class="pg-status-cell ${r.status}">${escapeHtml(r.statusText)}</td>
+              </tr>`)
+            .join("")
+        : `<tr><td colspan="6" style="text-align:center;color:#526071;padding:14px;">Bu ay için gösterilecek kayıt bulunmuyor.</td></tr>`;
+
+      return `
+        <div class="pg-month-block">
+          <div class="pg-month-block-head">
+            <h3 class="pg-month-block-title">${escapeHtml(blockTitlePrefix)} - ${escapeHtml(m.label)}</h3>
+            <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
+          </div>
+          <table class="pg-statement-table">
+            <thead>
+              <tr>
+                <th>ÖĞRENCİ</th>
+                <th>TÜR</th>
+                <th class="num">TAKSİT</th>
+                <th class="num">ÖDENEN</th>
+                <th class="num">KALAN</th>
+                <th class="center">DURUM</th>
+              </tr>
+            </thead>
+            <tbody>${bodyHtml}</tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2">Toplam (${visibleRows.length} taksit)</td>
+                <td class="num">${currency(rowSumAmount)}</td>
+                <td class="num">${currency(rowSumPaid)}</td>
+                <td class="num">${currency(rowSumRemaining)}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>`;
+    })
+    .join("");
+}
+
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const totalAmount = months.reduce(
@@ -3457,13 +3554,7 @@ function bindEvents() {
   els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
   els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
   els.deleteStudentBtn?.addEventListener("click", runAction(deleteStudent, { write: true }));
-  ["change", "input"].forEach((evtName) => {
-    document.body.addEventListener(evtName, (event) => {
-      if (event.target?.id === "pgReportFilter") {
-        renderPlaygroupMonthlyReport();
-      }
-    });
-  });
+
   els.searchInput?.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderStudents();
@@ -3659,11 +3750,13 @@ function bindEvents() {
     }, { write: true })
   );
 
-  document.body.addEventListener("change", (event) => {
-    if (event.target?.id === "pgReportFilter") {
-      pgUiState.reportFilter = event.target.value;
-      renderPlaygroupMonthlyReport();
-    }
+  ["change", "input"].forEach((evtName) => {
+    document.body.addEventListener(evtName, (event) => {
+      if (event.target?.id === "pgReportFilter") {
+        pgUiState.reportFilter = event.target.value;
+        renderPlaygroupMonthlyReport();
+      }
+    });
   });
 
   document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
