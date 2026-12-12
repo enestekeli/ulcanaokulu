@@ -2699,7 +2699,10 @@ function renderPlaygroupMonthlyReport() {
         <div class="pg-month-block">
           <div class="pg-month-block-head">
             <h3 class="pg-month-block-title">${escapeHtml(blockTitlePrefix)} - ${escapeHtml(m.label)}</h3>
-            <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
+            <div class="pg-month-tags">
+              <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
+              <span class="pg-month-remaining-tag">Kalan Borç: ${currency(m.remaining)}</span>
+            </div>
           </div>
           <table class="pg-statement-table">
             <thead>
@@ -2769,7 +2772,10 @@ function monthlyReportHtml(months, filterLabel) {
         <div class="block">
           <div class="block-head">
             <h3>Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}</h3>
-            <span class="collected-pill">Ay Tahsilatı: ${currency(m.collected)}</span>
+            <div class="head-pills">
+              <span class="collected-pill">Ay Tahsilatı: ${currency(m.collected)}</span>
+              <span class="remaining-pill">Kalan Borç: ${currency(m.remaining)}</span>
+            </div>
           </div>
           <table>
             <thead>
@@ -2817,9 +2823,11 @@ function monthlyReportHtml(months, filterLabel) {
           .kpi.pos strong { color: #15803d; }
           .kpi.due strong { color: #b91c1c; }
           .block { margin-bottom: 18px; border: 1px solid #cbd5e1; page-break-inside: avoid; }
-          .block-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; }
+          .block-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; }
           .block-head h3 { margin: 0; font-size: 13px; font-weight: 700; color: #1b365d; }
+          .head-pills { display: flex; align-items: center; gap: 6px; }
           .collected-pill { font-size: 11px; font-weight: 700; color: #15803d; background: #dcfce7; padding: 3px 8px; border-radius: 4px; }
+          .remaining-pill { font-size: 11px; font-weight: 700; color: #b91c1c; background: #fee2e2; padding: 3px 8px; border-radius: 4px; }
           table { width: 100%; border-collapse: collapse; font-size: 11px; }
           th { background: #1b365d; color: #ffffff; font-weight: 600; padding: 6px 8px; text-align: left; border: 1px solid #1b365d; }
           td { padding: 6px 8px; border: 1px solid #cbd5e1; }
@@ -2858,33 +2866,6 @@ function monthlyReportHtml(months, filterLabel) {
   `;
 }
 
-async function exportMonthlyReportPdf() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const html = monthlyReportHtml(months, filterLabel);
-  const fileName = `aylik-finansal-rapor-${localDateKey(new Date())}.pdf`;
-
-  if (typeof window.tahsilatApi?.saveDailyPdf === "function") {
-    const result = await window.tahsilatApi.saveDailyPdf({ html, fileName });
-    if (result?.error) {
-      await window.tahsilatApi?.notify?.({
-        type: "error",
-        title: "PDF kaydedilemedi",
-        message: "Aylık rapor PDF'i oluşturulurken hata oluştu.",
-        detail: result.error,
-      });
-    }
-    return;
-  }
-
-  const win = window.open("", "_blank");
-  if (win) {
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    win.print();
-  }
-}
-
 async function buildMonthlyReportExcelBuffer(months, filterLabel) {
   if (!window.ExcelJS) return null;
 
@@ -2918,19 +2899,22 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
     const sectionRow = ws.addRow([
       `Ödenmeyen Taksit Listesi - ${m.label}`,
       "",
+      `Ay Tahsilatı: ${currency(m.collected)}`,
       "",
+      `Kalan Borç: ${currency(m.remaining)}`,
       "",
-      "Ay Tahsilatı:",
-      Number(m.collected || 0),
     ]);
-    ws.mergeCells(sectionRow.number, 1, sectionRow.number, 4);
+    ws.mergeCells(sectionRow.number, 1, sectionRow.number, 2);
+    ws.mergeCells(sectionRow.number, 3, sectionRow.number, 4);
+    ws.mergeCells(sectionRow.number, 5, sectionRow.number, 6);
     sectionRow.font = { bold: true, size: 11, color: { argb: "FF0F172A" } };
     sectionRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-    sectionRow.getCell(5).alignment = { horizontal: "right" };
-    sectionRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FF15803D" } };
-    sectionRow.getCell(6).numFmt = '#,##0" ₺"';
-    sectionRow.getCell(6).font = { bold: true, size: 11, color: { argb: "FF15803D" } };
-    sectionRow.getCell(6).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCFCE7" } };
+    sectionRow.getCell(3).alignment = { horizontal: "center", vertical: "middle" };
+    sectionRow.getCell(3).font = { bold: true, size: 10, color: { argb: "FF15803D" } };
+    sectionRow.getCell(3).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCFCE7" } };
+    sectionRow.getCell(5).alignment = { horizontal: "center", vertical: "middle" };
+    sectionRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FFB91C1C" } };
+    sectionRow.getCell(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEE2E2" } };
     sectionRow.height = 22;
 
     const headerRow = ws.addRow(["ÖĞRENCİ", "TÜR", "TAKSİT", "ÖDENEN", "KALAN", "DURUM"]);
@@ -3026,7 +3010,6 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 
   return wb.xlsx.writeBuffer();
 }
-
 async function exportMonthlyReportExcel() {
   const { months, filterLabel } = getFilteredMonthlyReportMonths();
   const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
