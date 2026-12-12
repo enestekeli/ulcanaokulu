@@ -810,6 +810,30 @@ function renderReceipts() {
     return;
   }
 
+  const query = (document.querySelector("#receiptSearchInput")?.value || "")
+    .trim()
+    .toLocaleLowerCase("tr-TR");
+  const methodFilter = document.querySelector("#receiptMethodFilter")?.value || "all";
+
+  const filtered = state.receipts.filter((receipt) => {
+    if (methodFilter !== "all" && (receipt.method || "") !== methodFilter) return false;
+    if (!query) return true;
+    const periodText = receipt.period || `${receipt.month || ""} ${String(receipt.dueYear ?? "")}`;
+    const haystack = [receipt.number, receipt.studentName, periodText, receipt.method, receipt.note, receipt.createdByName]
+      .join(" ")
+      .toLocaleLowerCase("tr-TR");
+    return haystack.includes(query);
+  });
+
+  if (!filtered.length) {
+    els.receiptList.innerHTML = `
+      <div class="empty">
+        <strong>Eşleşen makbuz yok</strong>
+        <p>Arama metnini veya yöntem filtresini değiştirerek tekrar deneyin.</p>
+      </div>`;
+    return;
+  }
+
   const head = `
     <div class="row receipt-row list-head">
       <div>Makbuz no</div>
@@ -823,7 +847,7 @@ function renderReceipts() {
 
   els.receiptList.innerHTML =
     head +
-    state.receipts
+    filtered
       .map(
         (receipt) => `
         <div class="row receipt-row">
@@ -1144,17 +1168,12 @@ function openPaymentModal(studentId, installmentId) {
 }
 
 function findPaymentInstallment(student, kind) {
-  const now = new Date();
   const matchesKind = (item) => (kind === "stationery" ? item.type === "stationery" : item.type !== "stationery");
-  const currentMonth = (student.installments || []).find(
-    (item) =>
-      matchesKind(item) &&
-      Number(item.dueYear) === now.getFullYear() &&
-      Number(item.monthIndex) === now.getMonth() &&
-      installmentRemaining(item) > 0
-  );
-  if (currentMonth) return currentMonth;
-  return unpaidInstallments(student).find(matchesKind) || null;
+  const openMatching = (student.installments || [])
+    .filter((item) => matchesKind(item) && installmentRemaining(item) > 0)
+    .sort((a, b) => Number(a.dueYear) - Number(b.dueYear) || Number(a.monthIndex) - Number(b.monthIndex));
+
+  return openMatching[0] || null;
 }
 
 function renderPaymentKindButtons(student, activeKind) {
