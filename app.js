@@ -3020,7 +3020,7 @@ function renderPlaygroup() {
     <div class="stat-card"><span>Ödeme alınan</span><strong>${paidCount}</strong></div>
     <div class="stat-card"><span>Haftalık tahsilat</span><strong>${currency(weekCollected)}</strong></div>
   `;
-
+  
   if (!playgroupState.students.length) {
     pgRowsEl.innerHTML = `
       <tr>
