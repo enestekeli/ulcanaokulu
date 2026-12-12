@@ -50,6 +50,7 @@ const els = {
   navDaily: document.querySelector("#navDaily"),
   navReceipts: document.querySelector("#navReceipts"),
   navPlaygroupCount: document.querySelector("#navPlaygroupCount"),
+  navPgReportCount: document.querySelector("#navPgReportCount"),
   periodLabel: document.querySelector("#periodLabel"),
   overdueFigure: document.querySelector("#overdueFigure"),
   collectionBar: document.querySelector("#collectionBar"),
