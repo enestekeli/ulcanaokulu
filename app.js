@@ -1188,8 +1188,9 @@ function renderPaymentSummary(student, installment) {
   document.querySelector("#paymentStudentId").value = student.id;
   document.querySelector("#paymentInstallmentId").value = installment.id;
   const amountInput = document.querySelector("#paymentAmount");
-  amountInput.value = remaining || "";
+  amountInput.value = remaining > 0 ? remaining.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : "";
   amountInput.max = remaining;
+  amountInput.setCustomValidity("");
   document.querySelector("#paymentMethod").value = "Nakit";
   document.querySelector("#paymentNote").value = "";
   [amountInput, document.querySelector("#paymentMethod"), document.querySelector("#paymentNote"), els.paymentForm.querySelector("button[type='submit']")].forEach((control) => {
@@ -1201,16 +1202,15 @@ function renderPaymentSummary(student, installment) {
     <strong>${escapeHtml(student.name)}</strong>
     <div class="payment-type-line">
       <span>${escapeHtml(installmentTypeLabel(installment))}</span>
-      <p>${escapeHtml(installmentLabel(installment))}: ${currency(installment.amount)} / kalan ${currency(remaining)}</p>
+      <p>${escapeHtml(installmentLabel(installment))}: sabit ${currency(installment.amount)} · kalan ${currency(remaining)}</p>
     </div>
     <div class="payment-balance-grid">
       <div><span>Eğitim kalan</span><strong>${currency(categoryTotals.tuition.remaining)}</strong></div>
       <div><span>Kırtasiye kalan</span><strong>${currency(categoryTotals.stationery.remaining)}</strong></div>
     </div>
-    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Taksit tutarından az ödeme alınırsa kalan tutar aynı ayda borç olarak görünür; sonraki aylara kaymaz.</p>
+    <p>Seçili kalem bakiyesi ${currency(payableTotal)}. Taksit tutarı sabit kalır; eksik ödeme alındığında kalan tutar aynı ayda borç olarak görünür, sonraki aylara kaymaz.</p>
   `;
 }
-
 async function savePayment(event) {
   event.preventDefault();
   if (isPaymentDayClosed()) {
