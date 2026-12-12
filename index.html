@@ -570,6 +570,83 @@
         </div>
       </form>
     </dialog>
+    <dialog id="pgStudentModal">
+      <form method="dialog" class="modal-card compact" id="pgStudentForm">
+        <div class="modal-header">
+          <div>
+            <h2 id="pgStudentModalTitle">Oyun grubu öğrencisi</h2>
+            <p>Haftalık katılım ve tahsilat kaydı için öğrenci bilgileri.</p>
+          </div>
+          <button class="icon-button" type="button" id="closePgStudentModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="pgStudentId" />
+        <label>
+          Öğrenci adı soyadı
+          <input id="pgStudentName" required placeholder="Ad Soyad" autocomplete="off" />
+        </label>
+        <label>
+          Veli adı / telefon
+          <input id="pgStudentParent" placeholder="Örn: Ayşe Kaya · 05xx xxx xx xx" autocomplete="off" />
+        </label>
+        <label>
+          Haftalık ücret
+          <div class="input-affix">
+            <input id="pgStudentFee" required type="text" inputmode="decimal" data-money placeholder="2.500" />
+            <span>₺</span>
+          </div>
+        </label>
+
+        <div class="modal-actions">
+          <button class="danger-button" type="button" id="pgDeleteStudentBtn">Kaydı sil</button>
+          <div>
+            <button class="ghost-button" type="button" id="cancelPgStudentBtn">Vazgeç</button>
+            <button class="primary-button" type="submit">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="pgPaymentModal">
+      <form method="dialog" class="modal-card compact" id="pgPaymentForm">
+        <div class="modal-header">
+          <div>
+            <h2>Haftalık ödeme al</h2>
+            <p>Kaydettiğinizde oyun grubu dekontu hazırlanır.</p>
+          </div>
+          <button class="icon-button" type="button" id="closePgPaymentModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="pgPayStudentId" />
+        <input type="hidden" id="pgPayWeekKey" />
+        <div class="payment-summary" id="pgPaymentSummary"></div>
+
+        <label>
+          Ödenen tutar
+          <div class="input-affix">
+            <input id="pgPayAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Ödeme yöntemi
+          <select id="pgPayMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="pgPayNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelPgPaymentBtn">Vazgeç</button>
+          <button class="primary-button" type="submit">Ödemeyi kaydet ve dekont al</button>
+        </div>
+      </form>
+    </dialog>
 
     <script src="node_modules/@supabase/supabase-js/dist/umd/supabase.js"></script>
     <script src="node_modules/exceljs/dist/exceljs.min.js"></script>
