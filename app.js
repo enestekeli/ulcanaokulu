@@ -2569,7 +2569,7 @@ function currentMonthKey() {
 function getFilteredMonthlyReportMonths() {
   const allMonths = buildMonthlyTuitionReport();
   const filterSelect = document.querySelector("#pgReportFilter");
-  const filterVal = filterSelect?.value || pgUiState.reportFilter || "all";
+  const filterVal = filterSelect ? filterSelect.value : pgUiState.reportFilter || "all";
   pgUiState.reportFilter = filterVal;
   const filterLabel = filterSelect?.selectedOptions?.[0]?.textContent || "Tüm aylar";
   const nowKey = currentMonthKey();
@@ -2602,7 +2602,12 @@ function getFilteredMonthlyReportMonths() {
 function renderPlaygroupMonthlyReport() {
   const summaryEl = document.querySelector("#pgReportSummary");
   const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
+  const filterSelect = document.querySelector("#pgReportFilter");
   if (!summaryEl || !blocksEl) return;
+
+  if (filterSelect && filterSelect.value !== pgUiState.reportFilter) {
+    pgUiState.reportFilter = filterSelect.value || "all";
+  }
 
   const { allMonths, months, filterVal } = getFilteredMonthlyReportMonths();
   const activeScopeMonths = filterVal === "all" ? allMonths : months;
@@ -2694,6 +2699,7 @@ function renderPlaygroupMonthlyReport() {
     })
     .join("");
 }
+
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const totalAmount = months.reduce(
@@ -3716,7 +3722,13 @@ function bindEvents() {
     }, { write: true })
   );
 
-  document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
+  document.body.addEventListener("change", (event) => {
+    if (event.target?.id === "pgReportFilter") {
+      pgUiState.reportFilter = event.target.value;
+      renderPlaygroupMonthlyReport();
+    }
+  });
+
   document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
   document.querySelector("#pgReportExcelBtn")?.addEventListener("click", exportMonthlyReportExcel);
 
