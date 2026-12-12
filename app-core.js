@@ -277,15 +277,30 @@ const AppCore = (() => {
   function buildPaymentDistribution(student, amount, startInstallmentId = null) {
     let remainingPayment = Number(amount);
     const lines = [];
-    const openInstallments = unpaidInstallments(student);
-    const startIndex = startInstallmentId
+    const allInstallments = [...(student.installments || [])].sort(
+      (a, b) => Number(a.dueYear) * 12 + Number(a.monthIndex) - (Number(b.dueYear) * 12 + Number(b.monthIndex))
+    );
+
+    const anchor = startInstallmentId
+      ? allInstallments.find((item) => item.id === startInstallmentId) || null
+      : null;
+    const anchorKind = anchor?.type === "stationery" ? "stationery" : anchor ? "tuition" : null;
+
+    const candidates = allInstallments.filter((item) => {
+      if (installmentRemaining(item) <= 0) return false;
+      if (!anchorKind) return true;
+      const itemKind = item.type === "stationery" ? "stationery" : "tuition";
+      return itemKind === anchorKind;
+    });
+
+    const startIndex = anchor
       ? Math.max(
-          openInstallments.findIndex((item) => item.id === startInstallmentId),
+          candidates.findIndex((item) => item.id === anchor.id),
           0
         )
       : 0;
 
-    for (const item of openInstallments.slice(startIndex)) {
+    for (const item of candidates.slice(startIndex)) {
       if (remainingPayment <= 0) break;
       const amountForInstallment = Math.min(installmentRemaining(item), remainingPayment);
       if (amountForInstallment > 0) {
@@ -297,41 +312,15 @@ const AppCore = (() => {
     return lines;
   }
 
-  function rebalanceInstallmentsAfterPayment(student, startInstallmentId = null) {
-    const installments = [...(student.installments || [])].sort(
-      (a, b) => Number(a.dueYear) * 12 + Number(a.monthIndex) - (Number(b.dueYear) * 12 + Number(b.monthIndex))
-    );
-    if (!installments.length) return;
-
-    const startIndex = startInstallmentId
-      ? Math.max(
-          installments.findIndex((item) => item.id === startInstallmentId),
-          0
-        )
-      : 0;
-
-    installments.forEach((item) => {
+  function rebalanceInstallmentsAfterPayment(student) {
+    (student.installments || []).forEach((item) => {
+      const amount = Number(item.amount || 0);
       const paidAmount = Number(item.paidAmount || 0);
-      if (paidAmount > Number(item.amount || 0)) item.amount = paidAmount;
-    });
-
-    let adjustable = installments
-      .slice(startIndex)
-      .filter((item) => item.type !== "stationery" && Number(item.paidAmount || 0) < Number(item.amount || 0));
-
-    // Odeme alinan ay, odenen tutarla kapanir; eksik kalan kisim sonraki acik
-    // aylara bolunur (fazla odemenin simetrigi). Onceden bu ay da yeniden
-    // bolmeye katiliyor ve odenen tutarin ustune bir taksitlik pay daha
-    // aliyordu: 10.000'lik aya 9.000 odeyince ay 18.100 gorunuyordu.
-    // Sonrasinda acik ay yoksa eksik kisim kaybolmasin diye ay acik kalir.
-    const start = startInstallmentId ? installments.find((item) => item.id === startInstallmentId) : null;
-    if (start && start.type !== "stationery" && Number(start.paidAmount || 0) > 0) {
-      const later = adjustable.filter((item) => item !== start);
-      if (later.length && later.length < adjustable.length) {
-        start.amount = Number(start.paidAmount || 0);
-        adjustable = later;
+      if (paidAmount > amount) {
+        item.paidAmount = amount;
       }
-    }
+    });
+  }
     if (!adjustable.length) return;
 
     const adjustableSet = new Set(adjustable);
