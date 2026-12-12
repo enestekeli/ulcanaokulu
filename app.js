@@ -135,8 +135,6 @@ function runAction(action, { write = false } = {}) {
   return async (event) => {
     event?.preventDefault();
     if (write && writeBusy) return;
-    // Delege edilmiş tıklamalarda currentTarget body olur; o durumda sayfadaki ilk
-    // submit butonu (giriş butonu) yerine tıklanan butonun kendisi kilitlenmeli.
     const origin = event?.currentTarget;
     const button = origin?.matches?.("button")
       ? origin
@@ -170,8 +168,6 @@ function applyPermissions() {
   renderPaymentAvailability();
 }
 
-// Depo yazma sonucunu ekrandaki kopyaya uygular. Tek giris noktasi olmasi,
-// ekranin depoyla ayrisamamasini garanti ediyor.
 function apply(result) {
   if (els.appShell.hidden) return result;
   state.students = result.students;
@@ -194,7 +190,6 @@ function anyModalOpen() {
 
 const numberFormat = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 
-// Türkçe yazımda simge tutarın sonunda: "165.334 ₺".
 function currency(value) {
   return `${numberFormat.format(Number(value || 0))} ₺`;
 }
@@ -2641,7 +2636,7 @@ document.querySelector("#receiptEditForm").addEventListener("submit", runAction(
 }, { write: true }));
 
 // ============================================================================
-// OYUN GRUBU MODÜLÜ (Anaokulundan bağımsız haftalık katılım ve ödeme takibi)
+// OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
 // ============================================================================
 const PLAYGROUP_STORAGE_KEY = "ulc_playgroup_v1";
 
@@ -2652,35 +2647,27 @@ const playgroupState = {
 };
 
 const pgUiState = {
-  subTab: "tracker",
   reportFilter: "all",
 };
 
-function setPlaygroupSubTab(tabName) {
-  pgUiState.subTab = tabName === "report" ? "report" : "tracker";
-  const trackerPane = document.querySelector("#pgTrackerPane");
-  const reportPane = document.querySelector("#pgReportPane");
-  const trackerBtn = document.querySelector("#pgTabTracker");
-  const reportBtn = document.querySelector("#pgTabReport");
-
-  const isReport = pgUiState.subTab === "report";
-  if (trackerPane) trackerPane.classList.toggle("hidden", isReport);
-  if (reportPane) reportPane.classList.toggle("hidden", !isReport);
-  if (trackerBtn) trackerBtn.classList.toggle("active", !isReport);
-  if (reportBtn) reportBtn.classList.toggle("active", isReport);
-
-  ["#pgPrevWeekBtn", "#pgWeekDate", "#pgNextWeekBtn", "#pgAddStudentBtn"].forEach((sel) => {
-    const el = document.querySelector(sel);
-    if (el) el.hidden = isReport;
-  });
-
-  if (isReport) {
-    renderPlaygroupMonthlyReport();
-  }
-}
-
 function buildMonthlyTuitionReport() {
   const monthMap = new Map();
+
+  function ensureMonthBucket(key, label) {
+    if (!monthMap.has(key)) {
+      monthMap.set(key, {
+        key,
+        label,
+        planned: 0,
+        collectedFromInstallments: 0,
+        collectedFromReceipts: 0,
+        remaining: 0,
+        items: [],
+        unpaidByStudent: new Map(),
+      });
+    }
+    return monthMap.get(key);
+  }
 
   (state.students || []).forEach((student) => {
     (student.installments || []).forEach((item) => {
@@ -2688,21 +2675,29 @@ function buildMonthlyTuitionReport() {
       const monthIndex = Number(item.monthIndex ?? 0);
       const key = dueYear * 12 + monthIndex;
       const monthLabel = `${item.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
+      const bucket = ensureMonthBucket(key, monthLabel);
 
-      if (!monthMap.has(key)) {
-        monthMap.set(key, {
-          key,
-          label: monthLabel,
-          collected: 0,
-          remaining: 0,
-          unpaidByStudent: new Map(),
-        });
-      }
-
-      const bucket = monthMap.get(key);
+      const amount = Number(item.amount || 0);
+      const paid = Number(item.paidAmount || 0);
       const rem = installmentRemaining(item);
+      const st = installmentStatus(item);
+
+      bucket.planned += amount;
+      bucket.collectedFromInstallments += paid;
+      bucket.remaining += rem;
+
+      bucket.items.push({
+        studentId: student.id,
+        studentName: student.name,
+        typeLabel: installmentTypeLabel(item),
+        amount,
+        paid,
+        remaining: rem,
+        status: st,
+        statusText: statusLabel(st),
+      });
+
       if (rem > 0) {
-        bucket.remaining += rem;
         const prev = bucket.unpaidByStudent.get(student.id) || {
           studentId: student.id,
           name: student.name,
@@ -2733,205 +2728,45 @@ function buildMonthlyTuitionReport() {
 
       const key = dueYear * 12 + monthIndex;
       const monthLabel = `${line.month || receipt.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
-
-      if (!monthMap.has(key)) {
-        monthMap.set(key, {
-          key,
-          label: monthLabel,
-          collected: 0,
-          remaining: 0,
-          unpaidByStudent: new Map(),
-        });
-      }
-
-      monthMap.get(key).collected += Number(line.amount || 0);
+      const bucket = ensureMonthBucket(key, monthLabel);
+      bucket.collectedFromReceipts += Number(line.amount || 0);
     });
   });
 
   return [...monthMap.values()]
     .sort((a, b) => a.key - b.key)
     .map((bucket) => {
+      const collected = bucket.collectedFromReceipts > 0
+        ? bucket.collectedFromReceipts
+        : bucket.collectedFromInstallments;
+      const planned = Math.max(bucket.planned, collected + bucket.remaining);
+      const ratio = planned > 0 ? Math.min(100, Math.round((collected / planned) * 100)) : (collected > 0 ? 100 : 0);
       const unpaidStudents = [...bucket.unpaidByStudent.values()].sort((a, b) =>
         a.name.localeCompare(b.name, "tr-TR")
       );
+      const sortedItems = [...bucket.items].sort((a, b) =>
+        a.studentName.localeCompare(b.studentName, "tr-TR") || a.typeLabel.localeCompare(b.typeLabel, "tr-TR")
+      );
+
       return {
         key: bucket.key,
         label: bucket.label,
-        collected: bucket.collected,
+        planned,
+        collected,
         remaining: bucket.remaining,
+        ratio,
+        items: sortedItems,
         unpaidStudents,
         unpaidCount: unpaidStudents.length,
       };
     });
 }
 
-function renderPlaygroupMonthlyReport() {
-  const summaryEl = document.querySelector("#pgReportSummary");
-  const rowsEl = document.querySelector("#pgMonthlyReportRows");
-  if (!summaryEl || !rowsEl) return;
-
-  const allMonths = buildMonthlyTuitionReport();
-  const filterVal = document.querySelector("#pgReportFilter")?.value || pgUiState.reportFilter;
-  pgUiState.reportFilter = filterVal;
-
-  const months = filterVal === "unpaid_only"
-    ? allMonths.filter((m) => m.unpaidCount > 0 || m.remaining > 0)
-    : allMonths;
-
-  const totalCollected = allMonths.reduce((sum, m) => sum + m.collected, 0);
-  const totalRemaining = allMonths.reduce((sum, m) => sum + m.remaining, 0);
-  const totalUnpaidEntries = allMonths.reduce((sum, m) => sum + m.unpaidCount, 0);
-
-  summaryEl.innerHTML = `
-    <div class="stat-card"><span>Raporlanan Ay</span><strong>${allMonths.length} ay</strong></div>
-    <div class="stat-card"><span>Toplam Tahsilat</span><strong>${currency(totalCollected)}</strong></div>
-    <div class="stat-card"><span>Toplam Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
-    <div class="stat-card"><span>Ödemeyen Kayıt</span><strong>${totalUnpaidEntries}</strong></div>
-  `;
-
-  if (!months.length) {
-    rowsEl.innerHTML = `
-      <tr>
-        <td colspan="5">
-          <div class="empty">
-            <strong>Raporlanacak aylık kayıt bulunamadı</strong>
-            <p>Seçili filtreye uygun aylık taksit veya tahsilat verisi yok.</p>
-          </div>
-        </td>
-      </tr>`;
-    return;
-  }
-
-  rowsEl.innerHTML = months
-    .map((m) => {
-      const unpaidContent = m.unpaidStudents.length
-        ? `<div class="pg-unpaid-stack">${m.unpaidStudents
-            .map(
-              (u) =>
-                `<div class="pg-unpaid-line"><span class="pg-unpaid-name">${escapeHtml(u.name)}</span><span class="pg-unpaid-amount">${currency(u.remaining)}</span></div>`
-            )
-            .join("")}</div>`
-        : `<span class="pg-settled-pill">Tamamı ödendi</span>`;
-
-      const isComplete = m.ratio >= 100 && m.remaining === 0;
-
-      return `
-        <tr>
-          <td class="pg-month-cell">${escapeHtml(m.label)}</td>
-          <td class="num"><span class="money">${currency(m.planned)}</span></td>
-          <td class="num"><span class="money ${m.collected ? "pos" : "zero"}">${currency(m.collected)}</span></td>
-          <td class="num"><span class="money ${m.remaining ? "due" : "zero"}">${currency(m.remaining)}</span></td>
-          <td>
-            <div class="pg-ratio-wrap">
-              <div class="pg-ratio-bar ${isComplete ? "complete" : ""}"><i style="width: ${m.ratio}%"></i></div>
-              <span class="pg-ratio-text">%${m.ratio}</span>
-            </div>
-          </td>
-          <td class="num"><strong>${m.unpaidCount}</strong></td>
-          <td>${unpaidContent}</td>
-        </tr>`;
-    })
-    .join("");
-}
-function monthlyReportHtml(months, filterLabel) {
-  const totalPlanned = months.reduce((sum, m) => sum + m.planned, 0);
-  const totalCollected = months.reduce((sum, m) => sum + m.collected, 0);
-  const totalRemaining = months.reduce((sum, m) => sum + m.remaining, 0);
-  const overallRatio = totalPlanned > 0 ? Math.min(100, Math.round((totalCollected / totalPlanned) * 100)) : 0;
-  const generatedAt = localDateLabel(new Date());
-
-  return `
-    <!doctype html>
-    <html lang="tr">
-      <head>
-        <meta charset="UTF-8">
-        <title>Aylık Finansal Rapor</title>
-        <style>
-          @page { size: A4 landscape; margin: 14mm; }
-          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
-          h1 { margin: 0; font-size: 24px; }
-          .muted { color: #596273; font-size: 12px; }
-          .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; border-bottom: 2px solid #151922; padding-bottom: 14px; }
-          .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0; }
-          .box { border: 1px solid #d8dde6; padding: 10px 12px; }
-          .box span { display: block; color: #596273; font-size: 11px; margin-bottom: 4px; }
-          .box strong { font-size: 16px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-          th, td { border-bottom: 1px solid #d8dde6; padding: 8px 6px; text-align: left; font-size: 11.5px; vertical-align: top; }
-          th { color: #596273; font-size: 10.5px; text-transform: uppercase; background: #f8fafc; }
-          td.num, th.num { text-align: right; white-space: nowrap; }
-          tfoot td { font-weight: 700; border-top: 2px solid #151922; border-bottom: 0; background: #f8fafc; }
-          .unpaid-item { font-size: 11px; color: #842029; }
-        </style>
-      </head>
-      <body>
-        <section>
-          <div class="top">
-            <div>
-              <h1>Aylık Finansal ve Tahsilat Raporu</h1>
-              <p class="muted">Filtre: ${escapeHtml(filterLabel)} · Düzenleme: ${escapeHtml(generatedAt)}</p>
-            </div>
-            <div class="muted">${months.length} ay listelendi</div>
-          </div>
-          <div class="summary">
-            <div class="box"><span>Planlanan</span><strong>${currency(totalPlanned)}</strong></div>
-            <div class="box"><span>Tahsil Edilen</span><strong>${currency(totalCollected)}</strong></div>
-            <div class="box"><span>Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
-            <div class="box"><span>Tahsilat Oranı</span><strong>%${overallRatio}</strong></div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Vade Ayı</th>
-                <th class="num">Planlanan</th>
-                <th class="num">Tahsil Edilen</th>
-                <th class="num">Kalan Borç</th>
-                <th class="num">Oran</th>
-                <th class="num">Ödemeyen</th>
-                <th>Ödemesini Henüz Yapmamış Öğrenciler</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${months
-                .map((m) => {
-                  const unpaidText = m.unpaidStudents.length
-                    ? m.unpaidStudents.map((u) => `<div class="unpaid-item">${escapeHtml(u.name)} (${currency(u.remaining)})</div>`).join("")
-                    : "Tamamı ödendi";
-                  return `
-                    <tr>
-                      <td><strong>${escapeHtml(m.label)}</strong></td>
-                      <td class="num">${currency(m.planned)}</td>
-                      <td class="num">${currency(m.collected)}</td>
-                      <td class="num">${currency(m.remaining)}</td>
-                      <td class="num">%${m.ratio}</td>
-                      <td class="num">${m.unpaidCount}</td>
-                      <td>${unpaidText}</td>
-                    </tr>`;
-                })
-                .join("")}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>Toplam</td>
-                <td class="num">${currency(totalPlanned)}</td>
-                <td class="num">${currency(totalCollected)}</td>
-                <td class="num">${currency(totalRemaining)}</td>
-                <td class="num">%${overallRatio}</td>
-                <td class="num">${months.reduce((sum, m) => sum + m.unpaidCount, 0)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </section>
-      </body>
-    </html>
-  `;
-}
-
 function getFilteredMonthlyReportMonths() {
   const allMonths = buildMonthlyTuitionReport();
-  const filterVal = document.querySelector("#pgReportFilter")?.value || pgUiState.reportFilter;
   const filterSelect = document.querySelector("#pgReportFilter");
+  const filterVal = filterSelect?.value || pgUiState.reportFilter;
+  pgUiState.reportFilter = filterVal;
   const filterLabel = filterSelect?.selectedOptions?.[0]?.textContent || "Tüm aylar";
 
   const months = allMonths.filter((m) => {
@@ -2940,7 +2775,200 @@ function getFilteredMonthlyReportMonths() {
     return true;
   });
 
-  return { months, filterLabel };
+  return { allMonths, months, filterLabel };
+}
+
+function renderPlaygroupMonthlyReport() {
+  const summaryEl = document.querySelector("#pgReportSummary");
+  const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
+  if (!summaryEl || !blocksEl) return;
+
+  const { allMonths, months } = getFilteredMonthlyReportMonths();
+  const filterVal = pgUiState.reportFilter;
+
+  const totalPlanned = allMonths.reduce((sum, m) => sum + m.planned, 0);
+  const totalCollected = allMonths.reduce((sum, m) => sum + m.collected, 0);
+  const totalRemaining = allMonths.reduce((sum, m) => sum + m.remaining, 0);
+  const totalUnpaidStudents = allMonths.reduce((sum, m) => sum + m.unpaidCount, 0);
+
+  summaryEl.innerHTML = `
+    <div class="stat-card"><span>Genel Planlanan</span><strong>${currency(totalPlanned)}</strong></div>
+    <div class="stat-card"><span>Toplam Tahsilat</span><strong class="pos">${currency(totalCollected)}</strong></div>
+    <div class="stat-card"><span>Kalan Borç</span><strong class="due">${currency(totalRemaining)}</strong></div>
+    <div class="stat-card"><span>Ödemeyen Öğrenci (Ay Bazlı)</span><strong>${totalUnpaidStudents}</strong></div>
+  `;
+
+  if (!months.length) {
+    blocksEl.innerHTML = `
+      <div class="empty">
+        <strong>Raporlanacak aylık kayıt bulunamadı</strong>
+        <p>Seçili filtreye uygun aylık kayıt bulunmuyor.</p>
+      </div>`;
+    return;
+  }
+
+  blocksEl.innerHTML = months
+    .map((m) => {
+      const visibleRows = filterVal === "unpaid_only"
+        ? m.items.filter((row) => row.remaining > 0)
+        : m.items;
+
+      const rowSumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
+      const rowSumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
+      const rowSumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
+
+      const bodyHtml = visibleRows.length
+        ? visibleRows
+            .map((r) => `
+              <tr>
+                <td>${escapeHtml(r.studentName)}</td>
+                <td>${escapeHtml(r.typeLabel)}</td>
+                <td class="num">${currency(r.amount)}</td>
+                <td class="num">${currency(r.paid)}</td>
+                <td class="num"><strong>${currency(r.remaining)}</strong></td>
+                <td class="pg-status-cell ${r.status}">${escapeHtml(r.statusText)}</td>
+              </tr>`)
+            .join("")
+        : `<tr><td colspan="6" style="text-align:center;color:#526071;padding:14px;">Bu ay için gösterilecek kayıt bulunmuyor.</td></tr>`;
+
+      return `
+        <div class="pg-month-block">
+          <div class="pg-month-block-head">
+            <h3 class="pg-month-block-title">Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}</h3>
+            <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
+          </div>
+          <table class="pg-statement-table">
+            <thead>
+              <tr>
+                <th>ÖĞRENCİ</th>
+                <th>TÜR</th>
+                <th class="num">TAKSİT</th>
+                <th class="num">ÖDENEN</th>
+                <th class="num">KALAN</th>
+                <th class="center">DURUM</th>
+              </tr>
+            </thead>
+            <tbody>${bodyHtml}</tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2">Toplam (${visibleRows.length} taksit)</td>
+                <td class="num">${currency(rowSumAmount)}</td>
+                <td class="num">${currency(rowSumPaid)}</td>
+                <td class="num">${currency(rowSumRemaining)}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>`;
+    })
+    .join("");
+}
+
+function monthlyReportHtml(months, filterLabel) {
+  const totalPlanned = months.reduce((sum, m) => sum + m.planned, 0);
+  const totalCollected = months.reduce((sum, m) => sum + m.collected, 0);
+  const totalRemaining = months.reduce((sum, m) => sum + m.remaining, 0);
+  const generatedAt = localDateLabel(new Date());
+
+  const blocksHtml = months
+    .map((m) => {
+      const rowsHtml = m.items
+        .map(
+          (r) => `
+          <tr>
+            <td>${escapeHtml(r.studentName)}</td>
+            <td>${escapeHtml(r.typeLabel)}</td>
+            <td class="num">${currency(r.amount)}</td>
+            <td class="num">${currency(r.paid)}</td>
+            <td class="num">${currency(r.remaining)}</td>
+            <td class="status ${r.status}">${escapeHtml(r.statusText)}</td>
+          </tr>`
+        )
+        .join("");
+
+      const sumAmount = m.items.reduce((s, r) => s + r.amount, 0);
+      const sumPaid = m.items.reduce((s, r) => s + r.paid, 0);
+      const sumRemaining = m.items.reduce((s, r) => s + r.remaining, 0);
+
+      return `
+        <div class="block">
+          <div class="block-head">
+            <h3>Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}</h3>
+            <span>Ay Tahsilatı: ${currency(m.collected)}</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Öğrenci</th>
+                <th>Tür</th>
+                <th class="num">Taksit</th>
+                <th class="num">Ödenen</th>
+                <th class="num">Kalan</th>
+                <th class="center">Durum</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2">Toplam (${m.items.length} taksit)</td>
+                <td class="num">${currency(sumAmount)}</td>
+                <td class="num">${currency(sumPaid)}</td>
+                <td class="num">${currency(sumRemaining)}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>`;
+    })
+    .join("");
+
+  return `
+    <!doctype html>
+    <html lang="tr">
+      <head>
+        <meta charset="UTF-8">
+        <title>Aylık Finansal Rapor</title>
+        <style>
+          @page { size: A4; margin: 14mm; }
+          body { margin: 0; color: #151922; font-family: Aptos, Arial, sans-serif; }
+          h1 { margin: 0; font-size: 24px; }
+          .muted { color: #596273; font-size: 12px; }
+          .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #1b365d; padding-bottom: 12px; margin-bottom: 16px; }
+          .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
+          .box { border: 1px solid #cbd5e1; padding: 10px 12px; }
+          .box span { display: block; color: #596273; font-size: 11px; margin-bottom: 4px; }
+          .box strong { font-size: 16px; }
+          .block { margin-bottom: 20px; border: 1px solid #cbd5e1; page-break-inside: avoid; }
+          .block-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid #cbd5e1; }
+          .block-head h3 { margin: 0; font-size: 14px; color: #1b365d; }
+          table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+          th { background: #1b365d; color: #ffffff; padding: 7px 10px; text-align: left; }
+          td { padding: 7px 10px; border: 1px solid #dce3ec; }
+          th.num, td.num { text-align: right; white-space: nowrap; }
+          th.center, td.center { text-align: center; }
+          .status.overdue { background: #f8d7da; color: #842029; font-weight: 700; }
+          .status.open { background: #fff3cd; color: #664d03; font-weight: 700; }
+          .status.paid { background: #d1e7dd; color: #0f5132; font-weight: 700; }
+          tfoot td { background: #e2e8f0; font-weight: 700; }
+        </style>
+      </head>
+      <body>
+        <div class="top">
+          <div>
+            <h1>Aylık Finansal ve Tahsilat Raporu</h1>
+            <p class="muted">Filtre: ${escapeHtml(filterLabel)} · Düzenleme: ${escapeHtml(generatedAt)}</p>
+          </div>
+          <div class="muted">${months.length} ay</div>
+        </div>
+        <div class="summary">
+          <div class="box"><span>Planlanan</span><strong>${currency(totalPlanned)}</strong></div>
+          <div class="box"><span>Tahsil Edilen</span><strong>${currency(totalCollected)}</strong></div>
+          <div class="box"><span>Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
+        </div>
+        ${blocksHtml}
+      </body>
+    </html>
+  `;
 }
 
 async function exportMonthlyReportPdf() {
@@ -2973,17 +3001,23 @@ async function exportMonthlyReportPdf() {
 async function exportMonthlyReportExcel() {
   const { months } = getFilteredMonthlyReportMonths();
   const rows = [
-    ["Vade Ayı", "Planlanan", "Tahsil Edilen", "Kalan Borç", "Tahsilat Oranı (%)", "Ödemeyen Sayısı", "Ödemesini Henüz Yapmamış Öğrenciler"],
-    ...months.map((m) => [
-      m.label,
-      m.planned,
-      m.collected,
-      m.remaining,
-      m.ratio,
-      m.unpaidCount,
-      m.unpaidStudents.map((u) => `${u.name} (${u.remaining})`).join(", "),
-    ]),
+    ["Ay", "Ay Tahsilatı", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
   ];
+
+  months.forEach((m) => {
+    m.items.forEach((r) => {
+      rows.push([
+        m.label,
+        m.collected,
+        r.studentName,
+        r.typeLabel,
+        r.amount,
+        r.paid,
+        r.remaining,
+        r.statusText,
+      ]);
+    });
+  });
 
   const csv = rows
     .map((row) =>
@@ -3005,8 +3039,6 @@ async function exportMonthlyReportExcel() {
   });
 }
 
-document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
-document.querySelector("#pgReportExcelBtn")?.addEventListener("click", exportMonthlyReportExcel);
 function getMondayKey(dateInput) {
   const date = parseLocalDate(dateInput) || new Date();
   const day = date.getDay();
@@ -3389,7 +3421,6 @@ function renderPlaygroup() {
           </div>
         </td>
       </tr>`;
-    if (pgUiState.subTab === "report") renderPlaygroupMonthlyReport();
     return;
   }
 
@@ -3433,15 +3464,11 @@ function renderPlaygroup() {
         </tr>`;
     })
     .join("");
-
-  if (pgUiState.subTab === "report") {
-    renderPlaygroupMonthlyReport();
-  }
 }
 
-document.querySelector("#pgTabTracker")?.addEventListener("click", () => setPlaygroupSubTab("tracker"));
-document.querySelector("#pgTabReport")?.addEventListener("click", () => setPlaygroupSubTab("report"));
 document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
+document.querySelector("#pgReportPdfBtn")?.addEventListener("click", exportMonthlyReportPdf);
+document.querySelector("#pgReportExcelBtn")?.addEventListener("click", exportMonthlyReportExcel);
 
 document.querySelector("#pgAddStudentBtn")?.addEventListener("click", () => openPgStudentModal());
 document.querySelector("#closePgStudentModal")?.addEventListener("click", () => document.querySelector("#pgStudentModal")?.close());
@@ -3486,4 +3513,3 @@ document.body.addEventListener("click", (event) => {
   if (action === "pay" && student) openPgPaymentModal(weekKey, student);
   if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
 });
-document.querySelector("#pgReportFilter")?.addEventListener("change", () => renderPlaygroupMonthlyReport());
