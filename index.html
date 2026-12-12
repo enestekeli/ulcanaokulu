@@ -10,8 +10,6 @@
   </head>
   <body>
     <div id="killConsole" class="kill-console"></div>
-    <!-- Giris kapisi. Uygulama kabugu bunun arkasinda; kapi acilana kadar
-         hicbir veri ekranda gorunmuyor. -->
     <div class="gate" id="gate" hidden>
       <div class="gate-card">
         <div class="gate-brand">
@@ -91,6 +89,13 @@
               Oyun Grubu
             </span>
             <em class="nav-count" id="navPlaygroupCount"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="pgReport" id="navPgReport">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15V9M10 15V5M16 15v-4M3 16.5h14" /></svg>
+              Rapor
+            </span>
+            <em class="nav-count" id="navPgReportCount"></em>
           </button>
         </nav>
 
@@ -321,10 +326,6 @@
               <p>Haftalık katılım ve tahsilat takibi (anaokulu taksitlerinden bağımsız)</p>
             </div>
             <div class="panel-tools">
-              <div class="pg-subtabs" role="tablist" aria-label="Oyun Grubu görünümleri">
-                <button class="small-button active" type="button" data-pg-tab="tracker" id="pgTabTracker">Haftalık Takip</button>
-                <button class="small-button" type="button" data-pg-tab="report" id="pgTabReport">Rapor</button>
-              </div>
               <button class="small-button" type="button" id="pgPrevWeekBtn">← Önceki hafta</button>
               <input type="date" id="pgWeekDate" aria-label="Hafta tarihi" />
               <button class="small-button" type="button" id="pgNextWeekBtn">Sonraki hafta →</button>
@@ -332,60 +333,58 @@
             </div>
           </div>
 
-          <div id="pgTrackerPane">
-            <div class="summary-strip" id="pgWeekSummary"></div>
+          <div class="summary-strip" id="pgWeekSummary"></div>
 
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Öğrenci</th>
-                    <th>Veli / Telefon</th>
-                    <th>Hafta durumu</th>
-                    <th class="num">Haftalık ücret</th>
-                    <th class="num">Bu hafta ödenen</th>
-                    <th>Durum</th>
-                    <th aria-label="İşlemler"></th>
-                  </tr>
-                </thead>
-                <tbody id="pgRows"></tbody>
-              </table>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Öğrenci</th>
+                  <th>Veli / Telefon</th>
+                  <th>Hafta durumu</th>
+                  <th class="num">Haftalık ücret</th>
+                  <th class="num">Bu hafta ödenen</th>
+                  <th>Durum</th>
+                  <th aria-label="İşlemler"></th>
+                </tr>
+              </thead>
+              <tbody id="pgRows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel hidden" id="pgReportView" aria-label="Rapor">
+          <div class="panel-header">
+            <div>
+              <h2>Aylık Tahsilat ve Ödemeyenler Raporu</h2>
+              <p>Anaokulu öğrencilerinin ay ay toplam tahsilatı ve ödemesini henüz yapmamış öğrencileri.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="field-inline">
+                <span>Durum</span>
+                <select id="pgReportFilter" aria-label="Rapor filtresi">
+                  <option value="all">Tüm aylar</option>
+                  <option value="unpaid_only">Ödemesi kalan aylar</option>
+                </select>
+              </label>
             </div>
           </div>
 
-          <div id="pgReportPane" class="hidden">
-            <div class="panel-header pg-report-head">
-              <div>
-                <h3>Aylık Tahsilat ve Ödemeyenler Raporu</h3>
-                <p>Anaokulu öğrencilerinin ay ay toplam tahsilatı ve ödemesini henüz yapmamış öğrencileri.</p>
-              </div>
-              <div class="panel-tools">
-                <label class="field-inline">
-                  <span>Durum</span>
-                  <select id="pgReportFilter" aria-label="Rapor filtresi">
-                    <option value="all">Tüm aylar</option>
-                    <option value="unpaid_only">Ödemesi kalan aylar</option>
-                  </select>
-                </label>
-              </div>
-            </div>
+          <div class="summary-strip" id="pgReportSummary"></div>
 
-            <div class="summary-strip" id="pgReportSummary"></div>
-
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Ay</th>
-                    <th class="num">Toplam Tahsilat</th>
-                    <th class="num">Kalan Borç</th>
-                    <th class="num">Ödemeyen Sayısı</th>
-                    <th>Ödemesini Henüz Yapmamış Öğrenciler</th>
-                  </tr>
-                </thead>
-                <tbody id="pgMonthlyReportRows"></tbody>
-              </table>
-            </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ay</th>
+                  <th class="num">Toplam Tahsilat</th>
+                  <th class="num">Kalan Borç</th>
+                  <th class="num">Ödemeyen Sayısı</th>
+                  <th>Ödemesini Henüz Yapmamış Öğrenciler</th>
+                </tr>
+              </thead>
+              <tbody id="pgMonthlyReportRows"></tbody>
+            </table>
           </div>
         </section>
       </main>
