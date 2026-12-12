@@ -2188,3 +2188,129 @@ fieldset:last-of-type .form-grid {
 .operation-status progress { width: 100px; height: 6px; flex: 0 0 100px; accent-color: #146c43; }
 .operation-status span { overflow-wrap: anywhere; min-width: 0; }
 [hidden] { display: none !important; }
+
+/* ==============================================================
+   UI İYİLEŞTİRME KATMANI (styles.css sonuna eklenebilir)
+   ============================================================== */
+
+/* 1. Özet şeridini dengeli 4+1 kart yapısına çevir */
+.summary {
+  display: grid;
+  grid-template-columns: 1fr 240px;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 20px;
+  box-shadow: 0 1px 2px rgba(26, 26, 24, 0.03);
+}
+
+.summary-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.figure {
+  padding-right: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+
+.figure:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.figure + .figure::before {
+  display: none;
+}
+
+.figure strong {
+  font-size: 20px;
+}
+
+/* 2. Yedekleme şeridini ince, tek satırlık bilgi bandına indirge */
+.backup-strip {
+  padding: 8px 14px;
+  margin-bottom: 14px;
+  background: var(--panel-alt);
+}
+
+.backup-strip > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.backup-strip span {
+  margin-top: 0;
+}
+
+/* 3. Öğrenci tablosundaki "Ödeme al" butonlarını sakinleştir */
+td.actions-cell .small-button.accent {
+  color: var(--ink);
+  background: #f2efe9;
+  border-color: var(--line-2);
+  font-weight: 600;
+}
+
+td.actions-cell .small-button.accent:hover:not(:disabled) {
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Sadece geciken satırlarda "Ödeme al" belirgin kalsın */
+tr.is-overdue td.actions-cell .small-button.accent {
+  color: #fff;
+  background: var(--bad);
+  border-color: var(--bad);
+}
+
+tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
+  background: #87281e;
+  border-color: #87281e;
+}
+
+/* 4. Makbuz satırındaki 4 butonu tek satıra al */
+.receipt-row {
+  grid-template-columns:
+    minmax(125px, 0.9fr) minmax(135px, 1.1fr) minmax(90px, 0.7fr)
+    minmax(85px, 0.6fr) minmax(110px, 0.8fr) minmax(82px, 0.6fr) 210px;
+}
+
+.receipt-row .row-actions {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+
+/* 5. Ödeme Takibi'ndeki "Ödenmeyen PDF" butonlarını sadeleştir */
+.group-head .group-pdf {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.group-head .group-pdf:hover {
+  border-color: var(--line-2);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+/* 6. Makbuz düzenleme modalı başlık uyumu */
+.modal-head {
+  margin-bottom: 10px;
+}
+
+@media (max-width: 1080px) {
+  .summary {
+    grid-template-columns: 1fr;
+  }
+  .summary-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .figure:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
