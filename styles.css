@@ -1697,7 +1697,7 @@ fieldset:last-of-type .form-grid {
     z-index: 25;
     flex-direction: row;
     align-items: center;
-    gap: 18px;
+    gap: 14px;
     padding: 10px 14px;
     overflow-x: auto;
   }
@@ -1706,6 +1706,7 @@ fieldset:last-of-type .form-grid {
     display: flex;
     gap: 2px;
     min-width: max-content;
+    flex: 1;
   }
 
   .nav-item {
@@ -1713,7 +1714,26 @@ fieldset:last-of-type .form-grid {
   }
 
   .sidebar-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 0;
+    margin-left: auto;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .save-state {
     display: none;
+  }
+
+  .logout-button {
+    width: auto;
+    padding: 7px 11px;
+    border-color: rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 12px;
+    white-space: nowrap;
   }
 
   .workspace {
@@ -1911,7 +1931,9 @@ fieldset:last-of-type .form-grid {
     max-height: 42dvh;
   }
 }
+```[cite: 2, 3]
 
+Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği için menü ve **Çıkış yap** butonunun rahatça yan yana durabilmesi adına `560px` altı blokta `.sidebar { gap: 8px; padding: 8px 10px; }` şeklinde bırakman yeterli[cite: 3].
 @media (max-width: 560px) {
   :root {
     font-size: 13px;
