@@ -1,826 +1,692 @@
-// ============================================================================
-// OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
-// ============================================================================
-const PLAYGROUP_STORAGE_KEY = "ulc_playgroup_v1";
-const PG_USD_RATES_KEY = "ulc_monthly_usd_rates_v1";
-const fxFetchInFlight = new Set();
-
-const playgroupState = {
-  students: [],
-  weeks: {},
-  selectedDate: localDateKey(new Date()),
-};
-
-const pgUiState = {
-  reportFilter: "all",
-};
-
-function computeRowRemaining(item) {
-  const amount = Number(item?.amount || 0);
-  const paid = Number(item?.paidAmount ?? item?.paid_amount ?? 0);
-  const coreRem = typeof installmentRemaining === "function" ? Number(installmentRemaining(item) || 0) : 0;
-  const diffRem = Math.max(0, amount - paid);
-  return coreRem > 0 ? coreRem : diffRem;
-}
-
-function buildMonthlyTuitionReport() {
-  const monthMap = new Map();
-
-  function ensureMonthBucket(key, label) {
-    if (!monthMap.has(key)) {
-      monthMap.set(key, {
-        key,
-        label,
-        planned: 0,
-        collectedFromInstallments: 0,
-        collectedFromReceipts: 0,
-        remaining: 0,
-        items: [],
-        unpaidByStudent: new Map(),
-      });
-    }
-    return monthMap.get(key);
-  }
-
-  (state.students || []).forEach((student) => {
-    (student.installments || []).forEach((item) => {
-      const dueYear = Number(item.dueYear || item.due_year || currentYear);
-      const rawMonthIdx = item.monthIndex ?? item.month_index;
-      const monthIndex = Number.isFinite(Number(rawMonthIdx)) ? Number(rawMonthIdx) : 0;
-      const key = dueYear * 12 + monthIndex;
-      const monthLabel = `${item.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
-      const bucket = ensureMonthBucket(key, monthLabel);
-
-      const amount = Number(item.amount || 0);
-      const paid = Number(item.paidAmount ?? item.paid_amount ?? 0);
-      const rem = computeRowRemaining(item);
-      const st = rem <= 0 ? "paid" : installmentStatus(item);
-
-      bucket.planned += amount;
-      bucket.collectedFromInstallments += paid;
-      bucket.remaining += rem;
-
-      bucket.items.push({
-        studentId: student.id,
-        studentName: student.name,
-        typeLabel: installmentTypeLabel(item),
-        amount,
-        paid,
-        remaining: rem,
-        status: st,
-        statusText: statusLabel(st),
-      });
-
-      if (rem > 0) {
-        const prev = bucket.unpaidByStudent.get(student.id) || {
-          studentId: student.id,
-          name: student.name,
-          remaining: 0,
-        };
-        prev.remaining += rem;
-        bucket.unpaidByStudent.set(student.id, prev);
-      }
-    });
-  });
-
-  (state.receipts || []).forEach((receipt) => {
-    const items = Array.isArray(receipt.lineItems) && receipt.lineItems.length
-      ? receipt.lineItems
-      : [{
-          month: receipt.month,
-          dueYear: receipt.dueYear,
-          amount: receipt.amount,
-        }];
-
-    items.forEach((line) => {
-      const dueYear = Number(line.dueYear || receipt.dueYear || currentYear);
-      let monthIndex = monthNames.findIndex((m) => m === line.month);
-      if (monthIndex < 0 && receipt.month) {
-        monthIndex = monthNames.findIndex((m) => m === receipt.month);
-      }
-      if (monthIndex < 0) monthIndex = 0;
-
-      const key = dueYear * 12 + monthIndex;
-      const monthLabel = `${line.month || receipt.month || monthNames[monthIndex] || ""} ${dueYear}`.trim();
-      const bucket = ensureMonthBucket(key, monthLabel);
-      bucket.collectedFromReceipts += Number(line.amount || 0);
-    });
-  });
-
-  return [...monthMap.values()]
-    .sort((a, b) => a.key - b.key)
-    .map((bucket) => {
-      const collected = bucket.collectedFromReceipts > 0
-        ? bucket.collectedFromReceipts
-        : bucket.collectedFromInstallments;
-      const planned = Math.max(bucket.planned, collected + bucket.remaining);
-      const ratio = planned > 0 ? Math.min(100, Math.round((collected / planned) * 100)) : (collected > 0 ? 100 : 0);
-      const unpaidStudents = [...bucket.unpaidByStudent.values()].sort((a, b) =>
-        a.name.localeCompare(b.name, "tr-TR")
-      );
-      const sortedItems = [...bucket.items].sort((a, b) =>
-        a.studentName.localeCompare(b.studentName, "tr-TR") || a.typeLabel.localeCompare(b.typeLabel, "tr-TR")
-      );
-
-      return {
-        key: bucket.key,
-        label: bucket.label,
-        planned,
-        collected,
-        remaining: bucket.remaining,
-        ratio,
-        items: sortedItems,
-        unpaidStudents,
-        unpaidCount: unpaidStudents.length,
-      };
-    });
-}
-
-function currentMonthKey() {
-  const ref = parseLocalDate(state.businessDate) || new Date();
-  return ref.getFullYear() * 12 + ref.getMonth();
-}
-
-function resolveReportFilterMode(filterSelect) {
-  const rawVal = String(filterSelect?.value ?? pgUiState.reportFilter ?? "all").trim();
-  const selectedText = String(filterSelect?.selectedOptions?.[0]?.textContent ?? "").trim().toLocaleLowerCase("tr-TR");
-  const normVal = rawVal.toLocaleLowerCase("tr-TR");
-
-  if (
-    normVal === "up_to_current_unpaid" ||
-    normVal.includes("bu aya kadar") ||
-    selectedText.includes("bu aya kadar")
-  ) {
-    return { mode: "up_to_current_unpaid", label: filterSelect?.selectedOptions?.[0]?.textContent || "Bu aya kadar borcu kalanlar" };
-  }
-
-  if (
-    normVal === "unpaid_only" ||
-    normVal.includes("ödemesi kalan") ||
-    normVal.includes("borcu kalan") ||
-    selectedText.includes("ödemesi kalan") ||
-    selectedText.includes("borcu kalan")
-  ) {
-    return { mode: "unpaid_only", label: filterSelect?.selectedOptions?.[0]?.textContent || "Ödemesi kalan aylar" };
-  }
-
-  if (
-    normVal === "paid_only" ||
-    normVal.includes("tamamlanan") ||
-    selectedText.includes("tamamlanan")
-  ) {
-    return { mode: "paid_only", label: filterSelect?.selectedOptions?.[0]?.textContent || "Tamamlanan aylar" };
-  }
-
-  return { mode: "all", label: filterSelect?.selectedOptions?.[0]?.textContent || "Tüm aylar" };
-}
-
-function getFilteredMonthlyReportMonths() {
-  const allMonths = buildMonthlyTuitionReport();
-  const filterSelect = document.querySelector("#pgReportFilter");
-  const { mode: filterVal, label: filterLabel } = resolveReportFilterMode(filterSelect);
-  pgUiState.reportFilter = filterVal;
-  const nowKey = currentMonthKey();
-
-  const months = allMonths
-    .map((m) => {
-      if (filterVal === "up_to_current_unpaid") {
-        if (m.key > nowKey) return null;
-        const unpaidRows = m.items.filter((row) => Number(row.remaining || 0) > 0);
-        if (!unpaidRows.length) return null;
-        return { ...m, filteredItems: unpaidRows };
-      }
-      if (filterVal === "unpaid_only") {
-        const unpaidRows = m.items.filter((row) => Number(row.remaining || 0) > 0);
-        if (!unpaidRows.length) return null;
-        return { ...m, filteredItems: unpaidRows };
-      }
-      if (filterVal === "paid_only") {
-        const allPaid = m.items.length > 0 && m.items.every((row) => Number(row.remaining || 0) <= 0);
-        if (!allPaid) return null;
-        return { ...m, filteredItems: m.items };
-      }
-      return { ...m, filteredItems: m.items };
-    })
-    .filter(Boolean);
-
-  return { allMonths, months, filterLabel, filterVal };
-}
-
-function loadMonthlyUsdRates() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PG_USD_RATES_KEY) || "null");
-    return raw && typeof raw === "object" ? raw : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveMonthlyUsdRates(rates) {
-  try {
-    localStorage.setItem(PG_USD_RATES_KEY, JSON.stringify(rates || {}));
-  } catch {
-    // Depolama hatası yoksayılır
-  }
-}
-
-function getMonthUsdRate(monthKey, ratesMap = loadMonthlyUsdRates()) {
-  const val = Number(ratesMap?.[String(monthKey)]);
-  return Number.isFinite(val) && val > 0 ? val : null;
-}
-
-function formatUsdRate(val) {
-  if (!Number.isFinite(Number(val)) || Number(val) <= 0) return "—";
-  return `${Number(val).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺`;
-}
-
-function computeUsdRateDelta(monthRate, currentRate) {
-  if (!Number.isFinite(monthRate) || monthRate <= 0 || !Number.isFinite(currentRate) || currentRate <= 0) {
-    return null;
-  }
-  const diffTl = currentRate - monthRate;
-  const pct = ((currentRate - monthRate) / monthRate) * 100;
-  return { diffTl, pct };
-}
-
-async function ensureMonthUsdRateFetched(monthKey) {
-  if (typeof window.tahsilatApi?.fetchMonthlyUsdRate !== "function") return null;
-  const keyStr = String(monthKey);
-  if (fxFetchInFlight.has(keyStr)) return null;
-
-  const year = Math.floor(Number(monthKey) / 12);
-  const monthIndex = ((Number(monthKey) % 12) + 12) % 12;
-  if (!Number.isFinite(year) || !Number.isFinite(monthIndex)) return null;
-
-  fxFetchInFlight.add(keyStr);
-  try {
-    const rate = await window.tahsilatApi.fetchMonthlyUsdRate({ year, monthIndex });
-    if (Number.isFinite(Number(rate)) && Number(rate) > 0) {
-      const rates = loadMonthlyUsdRates();
-      if (Number(rates[keyStr]) !== Number(rate)) {
-        rates[keyStr] = Number(rate);
-        saveMonthlyUsdRates(rates);
-        if (state.activeView === "pgReport") {
-          renderPlaygroupMonthlyReport();
-        }
-      }
-      return Number(rate);
-    }
-    return null;
-  } finally {
-    fxFetchInFlight.delete(keyStr);
-  }
-}
-
-function editMonthUsdRate(monthKey, monthLabel) {
-  const rates = loadMonthlyUsdRates();
-  const currentVal = rates[String(monthKey)] ?? "";
-  const input = window.prompt(`${monthLabel} için dolar kuru (TL cinsinden, örn: 42.50):`, currentVal);
-  if (input === null) return;
-  const parsed = Number(String(input).trim().replace(",", "."));
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    delete rates[String(monthKey)];
-  } else {
-    rates[String(monthKey)] = parsed;
-  }
-  saveMonthlyUsdRates(rates);
-  renderPlaygroupMonthlyReport();
-}
-
-function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate) {
-  const monthUsdRate = getMonthUsdRate(monthKey, usdRates);
-  if (!monthUsdRate) {
-    ensureMonthUsdRateFetched(monthKey);
-  }
-
-  const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate);
-
-  const rateInfoText = monthUsdRate
-    ? rateDelta
-      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`
-      : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
-    : `${monthLabel} kuru çekiliyor...`;
-
-  const rateBadgeClass = rateDelta
-    ? rateDelta.pct > 0
-      ? "up"
-      : rateDelta.pct < 0
-        ? "down"
-        : ""
-    : "";
-
-  return { monthUsdRate, rateDelta, rateInfoText, rateBadgeClass };
-}
-
-function renderPlaygroupMonthlyReport() {
-  const summaryEl = document.querySelector("#pgReportSummary");
-  const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
-  if (!summaryEl || !blocksEl) return;
-
-  const { allMonths, months, filterVal } = getFilteredMonthlyReportMonths();
-  const activeScopeMonths = filterVal === "all" ? allMonths : months;
-
-  const totalPlanned = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.amount || 0), 0),
-    0
-  );
-  const totalCollected = activeScopeMonths.reduce((sum, m) => sum + Number(m.collected || 0), 0);
-  const totalRemaining = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.remaining || 0), 0),
-    0
-  );
-  const totalUnpaidRows = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).filter((r) => Number(r.remaining || 0) > 0).length,
-    0
-  );
-
-  const usdRates = loadMonthlyUsdRates();
-  const nowKey = currentMonthKey();
-  const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
-  if (!currentUsdRate) {
-    ensureMonthUsdRateFetched(nowKey);
-  }
-
-  summaryEl.innerHTML = `
-    <div class="stat-card"><span>Planlanan Tutar</span><strong>${currency(totalPlanned)}</strong></div>
-    <div class="stat-card"><span>Ay Bazlı Tahsilat</span><strong class="pos">${currency(totalCollected)}</strong></div>
-    <div class="stat-card"><span>Kalan Borç</span><strong class="due">${currency(totalRemaining)}</strong></div>
-    <div class="stat-card"><span>Ödenmeyen Kalem</span><strong>${totalUnpaidRows}</strong></div>
-  `;
-
-  if (!months.length) {
-    blocksEl.innerHTML = `
-      <div class="empty">
-        <strong>Raporlanacak kayıt bulunamadı</strong>
-        <p>Seçili filtreye uygun aylık taksit kaydı bulunmuyor.</p>
-      </div>`;
-    return;
-  }
-
-  blocksEl.innerHTML = months
-    .map((m) => {
-      const visibleRows = m.filteredItems || m.items;
-      const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
-      const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
-      const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
-      const { rateInfoText, rateBadgeClass } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
-
-      const blockTitlePrefix = filterVal === "paid_only"
-        ? "Tahsilatı Tamamlanan Liste"
-        : "Ödenmeyen Taksit Listesi";
-
-      const bodyHtml = visibleRows.length
-        ? visibleRows
-            .map((r) => `
-              <tr>
-                <td>${escapeHtml(r.studentName)}</td>
-                <td>${escapeHtml(r.typeLabel)}</td>
-                <td class="num">${currency(r.amount)}</td>
-                <td class="num">${currency(r.paid)}</td>
-                <td class="num"><strong>${currency(r.remaining)}</strong></td>
-                <td class="pg-status-cell ${r.status}">${escapeHtml(r.statusText)}</td>
-              </tr>`)
-            .join("")
-        : `<tr><td colspan="6" style="text-align:center;color:#526071;padding:14px;">Bu ay için gösterilecek kayıt bulunmuyor.</td></tr>`;
-
-      return `
-        <div class="pg-month-block">
-          <div class="pg-month-block-head">
-            <h3 class="pg-month-block-title">${escapeHtml(blockTitlePrefix)} - ${escapeHtml(m.label)}</h3>
-            <div class="pg-month-tags">
-              <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
-              <span class="pg-month-remaining-tag">Kalan Borç: ${currency(m.remaining)}</span>
-              <button class="pg-month-rate-tag ${rateBadgeClass}" type="button"
-                data-pg-report-action="edit-rate" data-month-key="${m.key}" data-month-label="${escapeHtml(m.label)}"
-                title="Bu ayın dolar kurunu düzenle">
-                ${escapeHtml(rateInfoText)}
-              </button>
-            </div>
-          </div>
-          <table class="pg-statement-table">
-            <thead>
-              <tr>
-                <th>ÖĞRENCİ</th>
-                <th>TÜR</th>
-                <th class="num">TAKSİT</th>
-                <th class="num">ÖDENEN</th>
-                <th class="num">KALAN</th>
-                <th class="center">DURUM</th>
-              </tr>
-            </thead>
-            <tbody>${bodyHtml}</tbody>
-            <tfoot>
-              <tr>
-                <td colspan="2">Toplam (${visibleRows.length} taksit)</td>
-                <td class="num">${currency(rowSumAmount)}</td>
-                <td class="num">${currency(rowSumPaid)}</td>
-                <td class="num">${currency(rowSumRemaining)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>`;
-    })
-    .join("");
-}
-
-function monthlyReportHtml(months, filterLabel) {
-  const generatedAt = localDateLabel(new Date());
-  const usdRates = loadMonthlyUsdRates();
-  const nowKey = currentMonthKey();
-  const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
-
-  const totalAmount = months.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.amount, 0),
-    0
-  );
-  const totalPaid = months.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.paid, 0),
-    0
-  );
-  const totalRemaining = months.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + r.remaining, 0),
-    0
-  );
-  const totalCollected = months.reduce((sum, m) => sum + m.collected, 0);
-
-  const blocksHtml = months
-    .map((m) => {
-      const visibleRows = m.filteredItems || m.items;
-      const sumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
-      const sumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
-      const sumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
-      const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
-
-      const rowsHtml = visibleRows
-        .map(
-          (r) => `
-          <tr>
-            <td>${escapeHtml(r.studentName)}</td>
-            <td>${escapeHtml(r.typeLabel)}</td>
-            <td class="num">${currency(r.amount)}</td>
-            <td class="num">${currency(r.paid)}</td>
-            <td class="num"><strong>${currency(r.remaining)}</strong></td>
-            <td class="center status ${r.status}">${escapeHtml(r.statusText)}</td>
-          </tr>`
-        )
-        .join("");
-
-      return `
-        <div class="block">
-          <div class="block-head">
-            <h3>Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}</h3>
-            <div class="head-pills">
-              <span class="collected-pill">Ay Tahsilatı: ${currency(m.collected)}</span>
-              <span class="remaining-pill">Kalan Borç: ${currency(m.remaining)}</span>
-              <span class="rate-pill">${escapeHtml(rateInfoText)}</span>
-            </div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>ÖĞRENCİ</th>
-                <th>TÜR</th>
-                <th class="num">TAKSİT</th>
-                <th class="num">ÖDENEN</th>
-                <th class="num">KALAN</th>
-                <th class="center">DURUM</th>
-              </tr>
-            </thead>
-            <tbody>${rowsHtml}</tbody>
-            <tfoot>
-              <tr>
-                <td colspan="2">Toplam (${visibleRows.length} taksit)</td>
-                <td class="num">${currency(sumAmount)}</td>
-                <td class="num">${currency(sumPaid)}</td>
-                <td class="num">${currency(sumRemaining)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>`;
-    })
-    .join("");
-
-  return `
-    <!doctype html>
-    <html lang="tr">
-      <head>
-        <meta charset="UTF-8">
-        <title>Aylık Finansal ve Tahsilat Raporu</title>
-        <style>
-          @page { size: A4; margin: 12mm; }
-          body { margin: 0; color: #0f172a; font-family: Aptos, Arial, sans-serif; }
-          .doc-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 2px solid #1b365d; padding-bottom: 10px; margin-bottom: 14px; }
-          .doc-header h1 { margin: 0; font-size: 20px; color: #1b365d; }
-          .doc-meta { font-size: 11px; color: #475569; margin-top: 3px; }
-          .doc-right { text-align: right; font-size: 11px; color: #475569; }
-          .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
-          .kpi { border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px 10px; background: #f8fafc; }
-          .kpi span { display: block; font-size: 10px; color: #64748b; text-transform: uppercase; }
-          .kpi strong { font-size: 13.5px; color: #0f172a; }
-          .kpi.pos strong { color: #15803d; }
-          .kpi.due strong { color: #b91c1c; }
-          .block { margin-bottom: 18px; border: 1px solid #cbd5e1; page-break-inside: avoid; }
-          .block-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; }
-          .block-head h3 { margin: 0; font-size: 13px; font-weight: 700; color: #1b365d; }
-          .head-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-          .collected-pill { font-size: 11px; font-weight: 700; color: #15803d; background: #dcfce7; padding: 3px 8px; border-radius: 4px; }
-          .remaining-pill { font-size: 11px; font-weight: 700; color: #b91c1c; background: #fee2e2; padding: 3px 8px; border-radius: 4px; }
-          .rate-pill { font-size: 11px; font-weight: 700; color: #1e3a8a; background: #dbeafe; padding: 3px 8px; border-radius: 4px; }
-          table { width: 100%; border-collapse: collapse; font-size: 11px; }
-          th { background: #1b365d; color: #ffffff; font-weight: 600; padding: 6px 8px; text-align: left; border: 1px solid #1b365d; }
-          td { padding: 6px 8px; border: 1px solid #cbd5e1; }
-          tbody tr:nth-child(even) td { background: #f8fafc; }
-          th.num, td.num { text-align: right; white-space: nowrap; }
-          th.center, td.center { text-align: center; white-space: nowrap; width: 84px; }
-          td.status.overdue { background: #f8d7da; color: #842029; font-weight: 700; }
-          td.status.open { background: #fff3cd; color: #664d03; font-weight: 700; }
-          td.status.paid { background: #d1e7dd; color: #0f5132; font-weight: 700; }
-          tfoot td { background: #e2e8f0; font-weight: 700; border: 1px solid #cbd5e1; }
-          tfoot td.num { text-align: right; }
-        </style>
-      </head>
-      <body>
-        <div class="doc-header">
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://gzghsqpycxybxqblmaly.supabase.co wss://gzghsqpycxybxqblmaly.supabase.co https://api.frankfurter.app https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tahsilat Yönetimi</title>
+    <link rel="icon" href="build/icon.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="killConsole" class="kill-console"></div>
+    <div class="gate" id="gate" hidden>
+      <div class="gate-card">
+        <div class="gate-brand">
+          <div class="brand-mark">UL</div>
           <div>
-            <h1>Aylık Finansal ve Tahsilat Raporu</h1>
-            <div class="doc-meta">Filtre: <strong>${escapeHtml(filterLabel)}</strong></div>
-          </div>
-          <div class="doc-right">
-            <div>Düzenleme: <strong>${escapeHtml(generatedAt)}</strong></div>
-            <div>${months.length} ay</div>
+            <strong>Tahsilat Yönetimi</strong>
+            <span>Anaokulu</span>
           </div>
         </div>
 
-        <div class="kpis">
-          <div class="kpi"><span>Taksit Tutarı</span><strong>${currency(totalAmount)}</strong></div>
-          <div class="kpi pos"><span>Ay Tahsilatı</span><strong>${currency(totalCollected)}</strong></div>
-          <div class="kpi"><span>Ödenen (Taksit)</span><strong>${currency(totalPaid)}</strong></div>
-          <div class="kpi due"><span>Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
+        <form class="gate-form" id="loginForm" autocomplete="on">
+          <label>
+            E-posta
+            <input id="loginEmail" type="email" required autocomplete="username" placeholder="ad@ornek.com" />
+          </label>
+          <label>
+            Şifre
+            <input id="loginPassword" type="password" required autocomplete="current-password" />
+          </label>
+          <p class="gate-error" id="loginError" hidden></p>
+          <button class="primary-button" type="submit" id="loginSubmit">Giriş yap</button>
+        </form>
+
+        <div class="gate-blocked" id="gateBlocked" hidden>
+          <div class="gate-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><circle cx="12" cy="16.5" r="1.1" /></svg>
+          </div>
+          <strong id="gateTitle">Bağlantı yok</strong>
+          <p id="gateDetail"></p>
+          <button class="ghost-button" type="button" id="gateRetry">Tekrar dene</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="app-shell" id="appShell" hidden>
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">UL</div>
+          <div class="brand-text">
+            <strong>Tahsilat</strong>
+            <span>Anaokulu</span>
+          </div>
         </div>
 
-        ${blocksHtml}
-      </body>
-    </html>
-  `;
-}
+        <nav class="nav">
+          <button class="nav-item active" type="button" data-view="students">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.5" r="3" /><path d="M4.5 16.5c.8-2.8 2.8-4.2 5.5-4.2s4.7 1.4 5.5 4.2" /></svg>
+              Öğrenciler
+            </span>
+            <em class="nav-count" id="navStudents"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="payments">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2" /><path d="M3 8.5h14M6.5 3v3M13.5 3v3" /></svg>
+              Ödeme Takibi
+            </span>
+            <em class="nav-count alert" id="navOverdue"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="daily">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 6v4l2.8 1.8" /></svg>
+              Günlük Tahsilat
+            </span>
+            <em class="nav-count" id="navDaily"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="receipts">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h10v13l-2.5-1.5-2.5 1.5-2.5-1.5L5 16.5v-13z" /><path d="M7.5 7.5h5M7.5 10.5h3.5" /></svg>
+              Makbuzlar
+            </span>
+            <em class="nav-count" id="navReceipts"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="playgroup" id="navPlaygroup">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="7" r="2.5" /><circle cx="13" cy="7" r="2.5" /><path d="M3.5 16c.6-2.2 2-3.3 3.5-3.3s2.9 1.1 3.5 3.3M10 16c.5-1.9 1.7-2.8 3-2.8s2.5.9 3 2.8" /></svg>
+              Oyun Grubu
+            </span>
+            <em class="nav-count" id="navPlaygroupCount"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="pgReport" id="navPgReport">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15V9M10 15V5M16 15v-4M3 16.5h14" /></svg>
+              Rapor
+            </span>
+            <em class="nav-count" id="navPgReportCount"></em>
+          </button>
+        </nav>
 
-async function buildMonthlyReportExcelBuffer(months, filterLabel) {
-  if (!window.ExcelJS) return null;
+        <div class="sidebar-footer">
+          <div class="save-state">
+            <i></i>
+            <div>
+              <strong>Canlı DB aktif</strong>
+              <span id="savedCount">0 öğrenci</span>
+            </div>
+          </div>
+          <button class="logout-button" type="button" id="logoutBtn">Çıkış yap</button>
+        </div>
+      </aside>
 
-  const wb = new window.ExcelJS.Workbook();
-  const ws = wb.addWorksheet("Aylık Rapor");
-  const usdRates = loadMonthlyUsdRates();
-  const nowKey = currentMonthKey();
-  const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
+      <main class="workspace">
+        <header class="topbar">
+          <div class="topbar-text">
+            <h1>Tahsilat Yönetimi</h1>
+            <p id="periodLabel">Cari dönem</p>
+          </div>
+          <div class="actions">
+            <details class="menu" id="dataMenu">
+              <summary class="ghost-button">
+                Veri
+                <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
+              </summary>
+              <div class="menu-panel">
+                <button type="button" id="exportBtn">Excel listesi indir</button>
+                <button type="button" id="excelTemplateBtn">Boş Excel şablonu indir</button>
+                <button type="button" id="excelImportBtn">Dolu Excel yükle</button>
+                <button type="button" id="backupBtn">JSON dışa aktar</button>
+                <button type="button" id="mockDataBtn" hidden>Mock veri yükle</button>
+                <button type="button" id="restoreBtn" hidden>JSON'dan yükle</button>
+                <hr />
+                <button type="button" id="backupFolderLink" hidden>Yerel yedek klasörü</button>
+              </div>
+            </details>
+            <button class="ghost-button" type="button" id="openBulkPaymentModal">Toplu ödeme</button>
+            <button class="primary-button" type="button" id="openStudentModal">+ Öğrenci ekle</button>
+          </div>
+        </header>
+        <div id="operationStatus" class="operation-status" role="status" aria-live="polite" hidden>
+          <progress aria-label="İşlem sürüyor"></progress><span></span>
+        </div>
 
-  ws.columns = [
-    { key: "student", width: 28 },
-    { key: "type", width: 14 },
-    { key: "amount", width: 16 },
-    { key: "paid", width: 16 },
-    { key: "remaining", width: 16 },
-    { key: "status", width: 18 },
-  ];
+        <section class="summary" aria-label="Özet">
+          <div class="summary-figures">
+            <div class="figure">
+              <span>Toplam alacak</span>
+              <strong id="totalAmount">0</strong>
+            </div>
+            <div class="figure">
+              <span>Tahsil edilen</span>
+              <strong id="paidAmount" class="pos">0</strong>
+            </div>
+            <div class="figure">
+              <span>Kalan</span>
+              <strong id="remainingAmount">0</strong>
+            </div>
+            <div class="figure figure-alert" id="overdueFigure">
+              <span>Geciken taksit</span>
+              <strong id="overdueCount">0</strong>
+            </div>
+          </div>
+          <div class="summary-progress">
+            <div class="bar"><i id="collectionBar" style="width: 0%"></i></div>
+            <span id="collectionLabel">Tahsilat oranı %0</span>
+          </div>
+        </section>
 
-  const titleRow = ws.addRow(["Aylık Finansal ve Tahsilat Raporu", "", "", "", "", `Tarih: ${localDateLabel(new Date())}`]);
-  ws.mergeCells(titleRow.number, 1, titleRow.number, 4);
-  ws.mergeCells(titleRow.number, 5, titleRow.number, 6);
-  titleRow.font = { bold: true, size: 13, color: { argb: "FF1B365D" } };
-  titleRow.height = 24;
+        <section class="backup-strip" aria-label="Yedek durumu">
+          <div>
+            <strong>Veri yedekleme</strong>
+            <span id="backupStatus">GitHub DB yedeği aktiftir. Buradaki buton yalnızca anlık JSON indirir.</span>
+          </div>
+          <button class="small-button" type="button" id="quickBackupBtn">JSON indir</button>
+        </section>
 
-  const subRow = ws.addRow([`Filtre: ${filterLabel}`, "", "", "", "", `Ay Sayısı: ${months.length}`]);
-  ws.mergeCells(subRow.number, 1, subRow.number, 4);
-  ws.mergeCells(subRow.number, 5, subRow.number, 6);
-  subRow.font = { italic: true, size: 10, color: { argb: "FF475569" } };
-  ws.addRow([]);
+        <section class="panel" id="studentsView">
+          <div class="panel-header">
+            <div>
+              <h2>Öğrenci Listesi</h2>
+              <p>Veli iletişim bilgileri, taksit ilerlemesi ve bakiye.</p>
+            </div>
+            <label class="search">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <input id="searchInput" type="search" placeholder="Öğrenci, veli veya telefon ara" />
+              <kbd>/</kbd>
+            </label>
+            <label class="field-inline">
+              <span>Durum</span>
+              <select id="studentStatusFilter" aria-label="Öğrenci durum filtresi">
+                <option value="all">Tümü</option>
+                <option value="overdue">Gecikenler</option>
+                <option value="open">Borcu kalanlar</option>
+                <option value="paid">Tamamlananlar</option>
+              </select>
+            </label>
+          </div>
 
-  for (const m of months) {
-    const visibleRows = m.filteredItems || m.items;
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Öğrenci</th>
+                  <th>Anne</th>
+                  <th>Baba</th>
+                  <th class="col-progress">İlerleme</th>
+                  <th class="num">Ödenen</th>
+                  <th class="num">Eğitim kalan</th>
+                  <th class="num">Kırtasiye kalan</th>
+                  <th>Durum</th>
+                  <th aria-label="İşlemler"></th>
+                </tr>
+              </thead>
+              <tbody id="studentRows"></tbody>
+            </table>
+          </div>
+        </section>
 
-    const sectionRow = ws.addRow([
-      `Ödenmeyen Taksit Listesi - ${m.label}`,
-      "",
-      `Ay Tahsilatı: ${currency(m.collected)}`,
-      `Kalan Borç: ${currency(m.remaining)}`,
-      rateInfoText,
-      "",
-    ]);
-    ws.mergeCells(sectionRow.number, 1, sectionRow.number, 2);
-    ws.mergeCells(sectionRow.number, 5, sectionRow.number, 6);
-    sectionRow.font = { bold: true, size: 10.5, color: { argb: "FF0F172A" } };
-    sectionRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-    sectionRow.getCell(3).alignment = { horizontal: "center", vertical: "middle" };
-    sectionRow.getCell(3).font = { bold: true, size: 10, color: { argb: "FF15803D" } };
-    sectionRow.getCell(3).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCFCE7" } };
-    sectionRow.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
-    sectionRow.getCell(4).font = { bold: true, size: 10, color: { argb: "FFB91C1C" } };
-    sectionRow.getCell(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEE2E2" } };
-    sectionRow.getCell(5).alignment = { horizontal: "center", vertical: "middle" };
-    sectionRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FF1E3A8A" } };
-    sectionRow.getCell(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
-    sectionRow.height = 22;
+        <section class="panel hidden" id="paymentsView">
+          <div class="panel-header">
+            <div>
+              <h2>Ödeme Takibi</h2>
+              <p>Vade ayına göre gruplanmış taksitler.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="toggle">
+                <input type="checkbox" id="openOnlyFilter" checked />
+                <span>Sadece açık taksitler</span>
+              </label>
+              <label class="field-inline">
+                <span>Öğrenci</span>
+                <select id="paymentStudentFilter" aria-label="Öğrenci filtrele"></select>
+              </label>
+              <button class="small-button" type="button" id="studentStatementPdfBtn" disabled>Ekstre PDF</button>
+            </div>
+          </div>
+          <div class="installments" id="installmentList"></div>
+        </section>
 
-    const headerRow = ws.addRow(["ÖĞRENCİ", "TÜR", "TAKSİT", "ÖDENEN", "KALAN", "DURUM"]);
-    headerRow.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" } };
-    headerRow.height = 20;
-    headerRow.eachCell((cell, colNumber) => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1B365D" } };
-      cell.alignment = {
-        horizontal: colNumber >= 3 && colNumber <= 5 ? "right" : colNumber === 6 ? "center" : "left",
-        vertical: "middle",
-      };
-      cell.border = {
-        top: { style: "thin", color: { argb: "FF1B365D" } },
-        bottom: { style: "thin", color: { argb: "FF1B365D" } },
-        left: { style: "thin", color: { argb: "FF1B365D" } },
-        right: { style: "thin", color: { argb: "FF1B365D" } },
-      };
-    });
+        <section class="panel hidden" id="dailyView">
+          <div class="panel-header">
+            <div>
+              <h2>Günlük Tahsilat</h2>
+              <p>Seçilen günde alınan ödemeler ve toplam tahsilat.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="field-inline">
+                <span>Tarih</span>
+                <input id="dailyDate" type="date" />
+              </label>
+              <button class="small-button" type="button" id="dailyPdfBtn">PDF</button>
+              <button class="small-button" type="button" id="dailyExcelBtn">Excel</button>
+            </div>
+          </div>
+          <div class="day-closing" aria-live="polite">
+            <div class="day-closing-info">
+              <strong id="dayStatus">Gün açık</strong>
+              <span id="dayStatusDetail"></span>
+            </div>
+            <div class="day-closing-actions">
+              <button class="small-button" type="button" id="closeDayBtn" hidden>Günü kapat</button>
+              <button class="small-button" type="button" id="reopenDayBtn" hidden>Yeniden aç</button>
+            </div>
+          </div>
+          <div class="daily-summary" aria-label="Günlük tahsilat özeti">
+            <div>
+              <span>Toplam tahsilat</span>
+              <strong id="dailyTotal">0 ₺</strong>
+            </div>
+            <div>
+              <span>Ödeme adedi</span>
+              <strong id="dailyCount">0</strong>
+            </div>
+            <div>
+              <span>Nakit</span>
+              <strong id="dailyCash">0 ₺</strong>
+            </div>
+            <div>
+              <span>Havale/EFT</span>
+              <strong id="dailyTransfer">0 ₺</strong>
+            </div>
+            <div>
+              <span>Kredi kartı</span>
+              <strong id="dailyCard">0 ₺</strong>
+            </div>
+          </div>
+          <div class="daily-collections" id="dailyCollectionList"></div>
+        </section>
 
-    for (const r of visibleRows) {
-      const dataRow = ws.addRow([
-        r.studentName,
-        r.typeLabel,
-        Number(r.amount || 0),
-        Number(r.paid || 0),
-        Number(r.remaining || 0),
-        r.statusText,
-      ]);
-      dataRow.font = { size: 10, color: { argb: "FF0F172A" } };
-      dataRow.height = 19;
+        <section class="panel hidden" id="receiptsView">
+          <div class="panel-header">
+            <div>
+              <h2>Makbuzlar</h2>
+              <p>Kesilen makbuzlar; PDF veya Word olarak yeniden alınabilir.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="search">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5" />
+                  <path d="M10.5 10.5L14 14" />
+                </svg>
+                <input id="receiptSearchInput" type="search" placeholder="Makbuz no veya öğrenci ara" />
+              </label>
+              <label class="field-inline">
+                <span>Yöntem</span>
+                <select id="receiptMethodFilter" aria-label="Ödeme yöntemi filtresi">
+                  <option value="all">Tümü</option>
+                  <option value="Nakit">Nakit</option>
+                  <option value="Havale/EFT">Havale/EFT</option>
+                  <option value="Kredi kartı">Kredi kartı</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="receipts" id="receiptList"></div>
+        </section>
 
-      [3, 4, 5].forEach((cIdx) => {
-        dataRow.getCell(cIdx).numFmt = '#,##0" ₺"';
-        dataRow.getCell(cIdx).alignment = { horizontal: "right", vertical: "middle" };
-      });
-      dataRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FF0F172A" } };
+        <section class="panel hidden" id="playgroupView" aria-label="Oyun Grubu">
+          <div class="panel-header">
+            <div>
+              <h2>Oyun Grubu</h2>
+              <p>Haftalık katılım ve tahsilat takibi (anaokulu taksitlerinden bağımsız)</p>
+            </div>
+            <div class="panel-tools">
+              <button class="small-button" type="button" id="pgPrevWeekBtn">← Önceki hafta</button>
+              <input type="date" id="pgWeekDate" aria-label="Hafta tarihi" />
+              <button class="small-button" type="button" id="pgNextWeekBtn">Sonraki hafta →</button>
+              <button class="primary-button" type="button" id="pgAddStudentBtn">+ Oyun grubu öğrencisi</button>
+            </div>
+          </div>
 
-      const statusCell = dataRow.getCell(6);
-      statusCell.alignment = { horizontal: "center", vertical: "middle" };
-      statusCell.font = { bold: true, size: 10 };
-      if (r.status === "overdue") {
-        statusCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8D7DA" } };
-        statusCell.font.color = { argb: "FF842029" };
-      } else if (r.status === "open") {
-        statusCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF3CD" } };
-        statusCell.font.color = { argb: "FF664D03" };
-      } else {
-        statusCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1E7DD" } };
-        statusCell.font.color = { argb: "FF0F5132" };
-      }
+          <div class="summary-strip" id="pgWeekSummary"></div>
 
-      dataRow.eachCell((cell) => {
-        cell.border = {
-          top: { style: "thin", color: { argb: "FFCBD5E1" } },
-          bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
-          left: { style: "thin", color: { argb: "FFCBD5E1" } },
-          right: { style: "thin", color: { argb: "FFCBD5E1" } },
-        };
-      });
-    }
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Öğrenci</th>
+                  <th>Veli / Telefon</th>
+                  <th>Hafta durumu</th>
+                  <th class="num">Haftalık ücret</th>
+                  <th class="num">Bu hafta ödenen</th>
+                  <th>Durum</th>
+                  <th aria-label="İşlemler"></th>
+                </tr>
+              </thead>
+              <tbody id="pgRows"></tbody>
+            </table>
+          </div>
+        </section>
 
-    const sumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
-    const sumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
-    const sumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
+        <section class="panel hidden" id="pgReportView" aria-label="Rapor">
+          <div class="panel-header">
+            <div>
+              <h2>Aylık Finansal ve Tahsilat Raporu</h2>
+              <p>Ay ay ödenmeyen taksitler, kalan borçlar, durumlar ve aylık toplam tahsilat.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="field-inline">
+                <span>Durum</span>
+                <select id="pgReportFilter" aria-label="Rapor filtresi">
+                  <option value="all">Tüm aylar</option>
+                  <option value="up_to_current_unpaid">Bu aya kadar borcu kalanlar</option>
+                  <option value="unpaid_only">Ödemesi kalan aylar</option>
+                  <option value="paid_only">Tamamlanan aylar</option>
+                </select>
+              </label>
+              <button class="small-button" type="button" id="pgReportPdfBtn">PDF</button>
+              <button class="small-button" type="button" id="pgReportExcelBtn">Excel</button>
+            </div>
+          </div>
 
-    const totalRow = ws.addRow([
-      `Toplam (${visibleRows.length} taksit)`,
-      "",
-      Number(sumAmount || 0),
-      Number(sumPaid || 0),
-      Number(sumRemaining || 0),
-      "",
-    ]);
-    ws.mergeCells(totalRow.number, 1, totalRow.number, 2);
-    totalRow.font = { bold: true, size: 10, color: { argb: "FF0F172A" } };
-    totalRow.height = 20;
-    [3, 4, 5].forEach((cIdx) => {
-      totalRow.getCell(cIdx).numFmt = '#,##0" ₺"';
-      totalRow.getCell(cIdx).alignment = { horizontal: "right", vertical: "middle" };
-    });
-    totalRow.eachCell((cell) => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
-      cell.border = {
-        top: { style: "thin", color: { argb: "FF94A3B8" } },
-        bottom: { style: "medium", color: { argb: "FF475569" } },
-        left: { style: "thin", color: { argb: "FFCBD5E1" } },
-        right: { style: "thin", color: { argb: "FFCBD5E1" } },
-      };
-    });
+          <div class="summary-strip" id="pgReportSummary"></div>
 
-    ws.addRow([]);
-  }
+          <div id="pgMonthlyReportBlocks" class="pg-statement-stack"></div>
+        </section>
+      </main>
+    </div>
 
-  return wb.xlsx.writeBuffer();
-}
+    <dialog id="studentModal">
+      <form method="dialog" class="modal-card" id="studentForm">
+        <div class="modal-header">
+          <div>
+            <h2 id="modalTitle">Öğrenci ekle</h2>
+            <p>Toplam tutar taksitlere eşit bölünür, artan kuruş ilk taksitlere eklenir.</p>
+          </div>
+          <button class="icon-button" type="button" id="closeStudentModal" aria-label="Kapat">&times;</button>
+        </div>
 
-async function exportMonthlyReportPdf() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const html = monthlyReportHtml(months, filterLabel);
-  const fileName = `aylik-finansal-rapor-${localDateKey(new Date())}.pdf`;
+        <input type="hidden" id="studentId" />
 
-  if (typeof window.tahsilatApi?.saveDailyPdf === "function") {
-    const result = await window.tahsilatApi.saveDailyPdf({ html, fileName });
-    if (result?.error) {
-      await window.tahsilatApi?.notify?.({
-        type: "error",
-        title: "PDF kaydedilemedi",
-        message: "Aylık rapor PDF'i oluşturulurken hata oluştu.",
-        detail: result.error,
-      });
-    }
-    return;
-  }
+        <fieldset>
+          <legend>Öğrenci</legend>
+          <div class="form-grid">
+            <label>
+              Öğrenci adı
+              <input id="studentName" required placeholder="Ad Soyad" autocomplete="off" />
+            </label>
+            <label>
+              Toplam tutar
+              <div class="input-affix">
+                <input id="totalFee" required type="text" inputmode="decimal" data-money placeholder="120.000" />
+                <span>₺</span>
+              </div>
+            </label>
+            <label>
+              Kırtasiye tutarı
+              <div class="input-affix">
+                <input id="stationeryFee" type="text" inputmode="decimal" data-money placeholder="0" />
+                <span>₺</span>
+              </div>
+            </label>
+          </div>
+        </fieldset>
 
-  const win = window.open("", "_blank");
-  if (win) {
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    win.print();
-  }
-}
+        <fieldset>
+          <legend>Veli iletişim</legend>
+          <div class="form-grid">
+            <label>
+              Anne adı
+              <input id="motherName" placeholder="Ad Soyad" autocomplete="off" />
+            </label>
+            <label>
+              Anne telefon
+              <input id="motherPhone" placeholder="05xx xxx xx xx" autocomplete="off" />
+            </label>
+            <label>
+              Baba adı
+              <input id="fatherName" placeholder="Ad Soyad" autocomplete="off" />
+            </label>
+            <label>
+              Baba telefon
+              <input id="fatherPhone" placeholder="05xx xxx xx xx" autocomplete="off" />
+            </label>
+          </div>
+        </fieldset>
 
-async function exportMonthlyReportExcel() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
+        <fieldset>
+          <legend>Taksit planı</legend>
+          <div class="form-grid">
+            <label>
+              İlk taksit ayı
+              <select id="startMonth"></select>
+            </label>
+            <label>
+              Taksit sayısı
+              <input id="installmentCount" required type="number" min="1" max="12" value="9" />
+            </label>
+          </div>
+          <p class="plan-preview" id="planPreview"></p>
+          <div class="installment-editor" id="installmentEditor"></div>
+        </fieldset>
 
-  if (xlsxBuffer) {
-    const bytes = new Uint8Array(xlsxBuffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    const base64 = btoa(binary);
+        <div class="modal-actions">
+          <button class="danger-button" type="button" id="deleteStudentBtn">Öğrenciyi sil</button>
+          <div>
+            <button class="ghost-button" type="button" id="cancelStudentBtn">Vazgeç</button>
+            <button class="primary-button" type="submit">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
 
-    if (typeof window.tahsilatApi?.saveBase64File === "function") {
-      await window.tahsilatApi.saveBase64File({
-        base64,
-        fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`,
-        title: "Aylık raporu Excel olarak kaydet",
-        filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
-      });
-      return;
-    }
+    <dialog id="monthsModal">
+      <div class="modal-card months-modal">
+        <div class="modal-header">
+          <div>
+            <h2 id="monthsTitle">Kalan aylar</h2>
+            <p id="monthsSubtitle"></p>
+          </div>
+          <button class="icon-button" type="button" id="closeMonthsModal" aria-label="Kapat">&times;</button>
+        </div>
+        <div class="months-list" id="monthsList"></div>
+      </div>
+    </dialog>
 
-    const blob = new Blob([xlsxBuffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    return;
-  }
+    <dialog id="bulkPaymentModal">
+      <form method="dialog" class="modal-card compact" id="bulkPaymentForm">
+        <div class="modal-header">
+          <div>
+            <h2>Toplu ödeme</h2>
+            <p>Girilen tutar en eski açık taksitten başlayarak dağıtılır.</p>
+          </div>
+          <button class="icon-button" type="button" id="closeBulkPaymentModal" aria-label="Kapat">&times;</button>
+        </div>
 
-  const usdRates = loadMonthlyUsdRates();
-  const nowKey = currentMonthKey();
-  const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
+        <label>
+          Öğrenci
+          <select id="bulkStudentId" required></select>
+        </label>
+        <p class="payment-day-notice" role="status" hidden>Gün kapalı. Yeni ödeme alınamaz.</p>
+        <div class="payment-summary" id="bulkPaymentSummary"></div>
+        <label>
+          Ödenen toplam tutar
+          <div class="input-affix">
+            <input id="bulkPaymentAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Ödeme yöntemi
+          <select id="bulkPaymentMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="bulkPaymentNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
 
-  const rows = [
-    ["Ay", "Ay Tahsilatı", "Kalan Borç", "Kur Durumu", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
-  ];
-  months.forEach((m) => {
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
-    (m.filteredItems || m.items).forEach((r) => {
-      rows.push([
-        m.label,
-        m.collected,
-        m.remaining,
-        rateInfoText,
-        r.studentName,
-        r.typeLabel,
-        r.amount,
-        r.paid,
-        r.remaining,
-        r.statusText,
-      ]);
-    });
-  });
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelBulkPaymentBtn">Vazgeç</button>
+          <button class="primary-button" type="submit">Toplu ödemeyi kaydet</button>
+        </div>
+      </form>
+    </dialog>
 
-  const csv = rows
-    .map((row) =>
-      row
-        .map((cell) => {
-          let value = String(cell ?? "");
-          if (typeof cell === "string" && /^[\s]*[=+@-]/.test(value)) value = "'" + value;
-          return `"${value.replaceAll('"', '""')}"`;
-        })
-        .join(";")
-    )
-    .join("\n");
+    <dialog id="paymentModal">
+      <form method="dialog" class="modal-card compact" id="paymentForm">
+        <div class="modal-header">
+          <div>
+            <h2>Ödeme al</h2>
+            <p>Kaydettiğinizde makbuz otomatik oluşturulur.</p>
+          </div>
+          <button class="icon-button" type="button" id="closePaymentModal" aria-label="Kapat">&times;</button>
+        </div>
 
-  await window.tahsilatApi?.saveFile?.({
-    content: `\ufeff${csv}`,
-    fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.csv`,
-    title: "Aylık raporu kaydet",
-    filters: [{ name: "Excel CSV", extensions: ["csv"] }],
-  });
-}
+        <input type="hidden" id="paymentStudentId" />
+        <input type="hidden" id="paymentInstallmentId" />
+        <div class="payment-kind" aria-label="Ödeme türü">
+          <button class="active" type="button" data-payment-kind="tuition">Eğitim</button>
+          <button type="button" data-payment-kind="stationery">Kırtasiye</button>
+        </div>
+        <p class="payment-day-notice" role="status" hidden>Gün kapalı. Yeni ödeme alınamaz.</p>
+        <div class="payment-summary" id="paymentSummary"></div>
+
+        <label>
+          Ödenen tutar
+          <div class="input-affix">
+            <input id="paymentAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Ödeme yöntemi
+          <select id="paymentMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="paymentNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelPaymentBtn">Vazgeç</button>
+          <button class="primary-button" type="submit">Ödemeyi kaydet</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="receiptEditModal">
+      <form class="modal-card compact" id="receiptEditForm">
+        <div class="modal-header">
+          <div>
+            <h2>Tahsilatı düzenle</h2>
+            <p>Eski makbuz iptal edilir, aynı tahsilat tarihine yeni makbuz oluşturulur.</p>
+          </div>
+        </div>
+        <div class="payment-summary" id="receiptEditSummary"></div>
+        <label>
+          Tutar
+          <div class="input-affix">
+            <input id="receiptEditAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Yöntem
+          <select id="receiptEditMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="receiptEditNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelReceiptEdit">Vazgeç</button>
+          <button class="primary-button" type="submit">Düzeltmeyi kaydet</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="pgStudentModal">
+      <form method="dialog" class="modal-card compact" id="pgStudentForm">
+        <div class="modal-header">
+          <div>
+            <h2 id="pgStudentModalTitle">Oyun grubu öğrencisi</h2>
+            <p>Haftalık katılım ve tahsilat kaydı için öğrenci bilgileri.</p>
+          </div>
+          <button class="icon-button" type="button" id="closePgStudentModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="pgStudentId" />
+        <label>
+          Öğrenci adı soyadı
+          <input id="pgStudentName" required placeholder="Ad Soyad" autocomplete="off" />
+        </label>
+        <label>
+          Veli adı / telefon
+          <input id="pgStudentParent" placeholder="Örn: Ayşe Kaya · 05xx xxx xx xx" autocomplete="off" />
+        </label>
+        <label>
+          Haftalık ücret
+          <div class="input-affix">
+            <input id="pgStudentFee" required type="text" inputmode="decimal" data-money placeholder="2.500" />
+            <span>₺</span>
+          </div>
+        </label>
+
+        <div class="modal-actions">
+          <button class="danger-button" type="button" id="pgDeleteStudentBtn">Kaydı sil</button>
+          <div>
+            <button class="ghost-button" type="button" id="cancelPgStudentBtn">Vazgeç</button>
+            <button class="primary-button" type="submit">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="pgPaymentModal">
+      <form method="dialog" class="modal-card compact" id="pgPaymentForm">
+        <div class="modal-header">
+          <div>
+            <h2>Haftalık ödeme al</h2>
+            <p>Kaydettiğinizde oyun grubu dekontu hazırlanır.</p>
+          </div>
+          <button class="icon-button" type="button" id="closePgPaymentModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="pgPayStudentId" />
+        <input type="hidden" id="pgPayWeekKey" />
+        <div class="payment-summary" id="pgPaymentSummary"></div>
+
+        <label>
+          Ödenen tutar
+          <div class="input-affix">
+            <input id="pgPayAmount" required type="text" inputmode="decimal" data-money />
+            <span>₺</span>
+          </div>
+        </label>
+        <label>
+          Ödeme yöntemi
+          <select id="pgPayMethod">
+            <option>Nakit</option>
+            <option>Havale/EFT</option>
+            <option>Kredi kartı</option>
+          </select>
+        </label>
+        <label>
+          Not
+          <input id="pgPayNote" placeholder="İsteğe bağlı" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions end">
+          <button class="ghost-button" type="button" id="cancelPgPaymentBtn">Vazgeç</button>
+          <button class="primary-button" type="submit">Ödemeyi kaydet ve dekont al</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="node_modules/@supabase/supabase-js/dist/umd/supabase.js"></script>
+    <script src="node_modules/exceljs/dist/exceljs.min.js"></script>
+    <script src="supabase-config.js"></script>
+    <script src="web-api.js"></script>
+    <script src="app-core.js"></script>
+    <script src="data-mapper.js"></script>
+    <script src="data-store.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
