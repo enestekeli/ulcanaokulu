@@ -3812,7 +3812,12 @@ function bindEvents() {
   els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
   els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
   els.deleteStudentBtn?.addEventListener("click", runAction(deleteStudent, { write: true }));
-
+  document.body.addEventListener("click", (event) => {
+    const rateBtn = event.target.closest("button[data-pg-report-action='edit-rate']");
+    if (rateBtn) {
+      editMonthUsdRate(Number(rateBtn.dataset.monthKey), rateBtn.dataset.monthLabel || "");
+    }
+  });
   els.searchInput?.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderStudents();
