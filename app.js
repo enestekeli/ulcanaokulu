@@ -3457,7 +3457,13 @@ function bindEvents() {
   els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
   els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
   els.deleteStudentBtn?.addEventListener("click", runAction(deleteStudent, { write: true }));
-
+  ["change", "input"].forEach((evtName) => {
+    document.body.addEventListener(evtName, (event) => {
+      if (event.target?.id === "pgReportFilter") {
+        renderPlaygroupMonthlyReport();
+      }
+    });
+  });
   els.searchInput?.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderStudents();
