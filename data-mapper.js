@@ -226,28 +226,32 @@ const DataMapper = (() => {
 
     const before = new Map((student.installments || []).map((item) => [item.id, Number(item.amount || 0)]));
     const draft = JSON.parse(JSON.stringify(student));
-    const lines = [];
 
-    if (installmentId) {
-      const item = draft.installments.find((entry) => entry.id === installmentId);
-      if (!item) throw new Error("Taksit bulunamadı");
-
-      item.paidAmount = Number(item.paidAmount || 0) + value;
-      if (Number(item.paidAmount) > Number(item.amount || 0)) item.amount = Number(item.paidAmount);
-      if (item.type !== "stationery") api.rebalanceInstallmentsAfterPayment(draft, item.id);
-
-      lines.push({ installment_id: item.id, amount: value });
-    } else {
-      const distribution = api.buildPaymentDistribution(draft, value);
-      if (!distribution.length) throw new Error("Dağıtılacak açık taksit yok");
-
-      distribution.forEach(({ item, amount: share }) => {
-        item.paidAmount = Number(item.paidAmount || 0) + share;
-        lines.push({ installment_id: item.id, amount: share });
-      });
+    if (installmentId && !draft.installments.some((entry) => entry.id === installmentId)) {
+      throw new Error("Taksit bulunamadı");
     }
 
-    // Yalnizca tutari degisen taksitler gonderilir.
+    const distribution = api.buildPaymentDistribution(draft, value, installmentId);
+    if (!distribution.length) throw new Error("Dağıtılacak açık taksit yok");
+
+    const distributedTotal = distribution.reduce((sum, { amount: share }) => sum + Number(share || 0), 0);
+    if (distributedTotal < value) {
+      throw new Error("Girilen tutar açık taksit bakiyesini aşıyor.");
+    }
+
+    const lines = [];
+    distribution.forEach(({ item, amount: share }) => {
+      item.paidAmount = Number(item.paidAmount || 0) + share;
+      lines.push({ installment_id: item.id, amount: share });
+    });
+
+    if (installmentId) {
+      const target = draft.installments.find((entry) => entry.id === installmentId);
+      if (target && target.type !== "stationery") {
+        api.rebalanceInstallmentsAfterPayment(draft, target.id);
+      }
+    }
+
     const rebalance = draft.installments
       .filter((item) => before.get(item.id) !== Number(item.amount || 0))
       .map((item) => ({ installment_id: item.id, amount: Number(item.amount || 0) }));
