@@ -2755,28 +2755,122 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
 
   return { monthUsdRate, rateDelta, rateInfoText, rateBadgeClass };
 }
+function isStationeryRow(row) {
+  const t = String(row?.typeLabel || row?.type || "").trim().toLocaleLowerCase("tr-TR");
+  return t === "kırtasiye" || t === "stationery";
+}
+
+function buildStationeryReportBlock(allMonths, filterVal) {
+  const nowKey = currentMonthKey();
+  const collectedTotal = (state.students || []).reduce((sum, student) => {
+    return sum + (student.installments || [])
+      .filter((item) => item.type === "stationery")
+      .reduce((s, item) => s + Number(item.paidAmount || 0), 0);
+  }, 0);
+
+  const collectedFromReceipts = (state.receipts || []).reduce((sum, receipt) => {
+    const lines = Array.isArray(receipt.lineItems) && receipt.lineItems.length ? receipt.lineItems : [receipt];
+    const lineSum = lines
+      .filter((l) => l.type === "stationery" || String(l.period || "").toLocaleLowerCase("tr-TR").includes("kırtasiye"))
+      .reduce((s, l) => s + Number(l.amount || 0), 0);
+    return sum + lineSum;
+  }, 0);
+
+  const stationeryCollected = collectedFromReceipts > 0 ? collectedFromReceipts : collectedTotal;
+
+  const collectedRows = [];
+  allMonths.forEach((m) => {
+    m.items.forEach((r) => {
+      if (!isStationeryRow(r)) return;
+      if (filterVal === "up_to_current_unpaid") {
+        if (m.key <= nowKey && Number(r.remaining || 0) > 0) {
+          collectedRows.push({ ...r, monthLabel: m.label, monthKey: m.key });
+        }
+      } else if (filterVal === "unpaid_only") {
+        if (Number(r.remaining || 0) > 0) {
+          collectedRows.push({ ...r, monthLabel: m.label, monthKey: m.key });
+        }
+      } else if (filterVal === "paid_only") {
+        if (Number(r.remaining || 0) <= 0) {
+          collectedRows.push({ ...r, monthLabel: m.label, monthKey: m.key });
+        }
+      } else {
+        collectedRows.push({ ...r, monthLabel: m.label, monthKey: m.key });
+      }
+    });
+  });
+
+  const remaining = collectedRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
+  const amount = collectedRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const paid = collectedRows.reduce((s, r) => s + Number(r.paid || 0), 0);
+
+  return {
+    key: "stationery_top",
+    label: "Kırtasiye",
+    title: filterVal === "paid_only" ? "Kırtasiye - Tamamlanan Liste" : "Kırtasiye",
+    collected: stationeryCollected,
+    remaining,
+    amount,
+    paid,
+    rows: collectedRows,
+  };
+}
+
+function getReportViewData() {
+  const { allMonths, months, filterLabel, filterVal } = getFilteredMonthlyReportMonths();
+  const stationeryBlock = buildStationeryReportBlock(allMonths, filterVal);
+
+  const monthlyWithoutStationery = months
+    .map((m) => {
+      const baseRows = m.filteredItems || m.items;
+      const nonStationeryRows = baseRows.filter((r) => !isStationeryRow(r));
+      const allNonStationery = m.items.filter((r) => !isStationeryRow(r));
+      const rem = allNonStationery.reduce((s, r) => s + Number(r.remaining || 0), 0);
+      const visibleRem = nonStationeryRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
+
+      if ((filterVal === "up_to_current_unpaid" || filterVal === "unpaid_only") && visibleRem <= 0) {
+        return null;
+      }
+      if (filterVal === "paid_only") {
+        const allPaid = allNonStationery.length > 0 && allNonStationery.every((r) => Number(r.remaining || 0) <= 0);
+        if (!allPaid) return null;
+      }
+
+      return {
+        ...m,
+        remaining: rem,
+        filteredItems: nonStationeryRows,
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    allMonths,
+    months: monthlyWithoutStationery,
+    stationeryBlock,
+    filterLabel,
+    filterVal,
+  };
+}
 
 function renderPlaygroupMonthlyReport() {
   const summaryEl = document.querySelector("#pgReportSummary");
   const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
   if (!summaryEl || !blocksEl) return;
 
-  const { allMonths, months, filterVal } = getFilteredMonthlyReportMonths();
-  const activeScopeMonths = filterVal === "all" ? allMonths : months;
+  const { months, stationeryBlock, filterVal } = getReportViewData();
 
-  const totalPlanned = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.amount || 0), 0),
-    0
-  );
-  const totalCollected = activeScopeMonths.reduce((sum, m) => sum + Number(m.collected || 0), 0);
-  const totalRemaining = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).reduce((s, r) => s + Number(r.remaining || 0), 0),
-    0
-  );
-  const totalUnpaidRows = activeScopeMonths.reduce(
-    (sum, m) => sum + (m.filteredItems || m.items).filter((r) => Number(r.remaining || 0) > 0).length,
-    0
-  );
+  const allVisibleRows = [
+    ...stationeryBlock.rows,
+    ...months.flatMap((m) => m.filteredItems || m.items),
+  ];
+
+  const totalPlanned = allVisibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const totalCollected =
+    Number(stationeryBlock.collected || 0) +
+    months.reduce((sum, m) => sum + Number(m.collected || 0), 0);
+  const totalRemaining = allVisibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
+  const totalUnpaidRows = allVisibleRows.filter((r) => Number(r.remaining || 0) > 0).length;
 
   const usdRates = loadMonthlyUsdRates();
   const nowKey = currentMonthKey();
@@ -2792,88 +2886,128 @@ function renderPlaygroupMonthlyReport() {
     <div class="stat-card"><span>Ödenmeyen Kalem</span><strong>${totalUnpaidRows}</strong></div>
   `;
 
-  if (!months.length) {
+  const hasAnyContent = stationeryBlock.rows.length > 0 || months.length > 0;
+  if (!hasAnyContent) {
     blocksEl.innerHTML = `
       <div class="empty">
         <strong>Raporlanacak kayıt bulunamadı</strong>
-        <p>Seçili filtreye uygun aylık taksit kaydı bulunmuyor.</p>
+        <p>Seçili filtreye uygun aylık taksit veya kırtasiye kaydı bulunmuyor.</p>
       </div>`;
     return;
   }
 
-  blocksEl.innerHTML = months
+  const renderBlockCard = ({
+    titleText,
+    collected,
+    remaining,
+    rows,
+    monthKeyForRate = null,
+    monthLabelForRate = "",
+    showMonthColumn = false,
+  }) => {
+    const rowSumAmount = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+    const rowSumPaid = rows.reduce((s, r) => s + Number(r.paid || 0), 0);
+    const rowSumRemaining = rows.reduce((s, r) => s + Number(r.remaining || 0), 0);
+    const hasRemaining = Number(remaining || 0) > 0;
+
+    let rateButtonHtml = "";
+    if (hasRemaining && monthKeyForRate !== null) {
+      const { rateInfoText, rateBadgeClass } = buildMonthRateMeta(
+        monthKeyForRate,
+        monthLabelForRate,
+        usdRates,
+        currentUsdRate,
+        remaining
+      );
+      rateButtonHtml = `
+        <button class="pg-month-rate-tag ${rateBadgeClass}" type="button"
+          data-pg-report-action="edit-rate" data-month-key="${monthKeyForRate}" data-month-label="${escapeHtml(monthLabelForRate)}"
+          title="Bu ayın dolar kurunu düzenle">
+          ${escapeHtml(rateInfoText)}
+        </button>`;
+    }
+
+    const bodyHtml = rows.length
+      ? rows
+          .map((r) => `
+            <tr>
+              <td>${escapeHtml(r.studentName)}</td>
+              <td>${escapeHtml(showMonthColumn && r.monthLabel ? `${r.typeLabel} (${r.monthLabel})` : r.typeLabel)}</td>
+              <td class="num">${currency(r.amount)}</td>
+              <td class="num">${currency(r.paid)}</td>
+              <td class="num"><strong>${currency(r.remaining)}</strong></td>
+              <td class="pg-status-cell ${r.status}">${escapeHtml(r.statusText)}</td>
+            </tr>`)
+          .join("")
+      : `<tr><td colspan="6" style="text-align:center;color:#526071;padding:14px;">Bu bölüm için gösterilecek kayıt bulunmuyor.</td></tr>`;
+
+    return `
+      <div class="pg-month-block">
+        <div class="pg-month-block-head">
+          <h3 class="pg-month-block-title">${escapeHtml(titleText)}</h3>
+          <div class="pg-month-tags">
+            <span class="pg-month-collected-tag">Tahsilat: ${currency(collected)}</span>
+            <span class="pg-month-remaining-tag">Kalan Borç: ${currency(remaining)}</span>
+            ${rateButtonHtml}
+          </div>
+        </div>
+        <table class="pg-statement-table">
+          <thead>
+            <tr>
+              <th>ÖĞRENCİ</th>
+              <th>TÜR</th>
+              <th class="num">TAKSİT</th>
+              <th class="num">ÖDENEN</th>
+              <th class="num">KALAN</th>
+              <th class="center">DURUM</th>
+            </tr>
+          </thead>
+          <tbody>${bodyHtml}</tbody>
+          <tfoot>
+            <tr>
+              <td colspan="2">Toplam (${rows.length} kayıt)</td>
+              <td class="num">${currency(rowSumAmount)}</td>
+              <td class="num">${currency(rowSumPaid)}</td>
+              <td class="num">${currency(rowSumRemaining)}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>`;
+  };
+
+  const stationeryHtml = stationeryBlock.rows.length
+    ? renderBlockCard({
+        titleText: stationeryBlock.title,
+        collected: stationeryBlock.collected,
+        remaining: stationeryBlock.remaining,
+        rows: stationeryBlock.rows,
+        showMonthColumn: true,
+      })
+    : "";
+
+  const monthlyHtml = months
     .map((m) => {
       const visibleRows = m.filteredItems || m.items;
-      const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
-      const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
-      const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
-      const hasRemaining = Number(m.remaining || 0) > 0;
-      const { rateInfoText, rateBadgeClass } = hasRemaining
-        ? buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining)
-        : { rateInfoText: "", rateBadgeClass: "" };
-
-      const rateButtonHtml = hasRemaining
-        ? `<button class="pg-month-rate-tag ${rateBadgeClass}" type="button"
-            data-pg-report-action="edit-rate" data-month-key="${m.key}" data-month-label="${escapeHtml(m.label)}"
-            title="Bu ayın dolar kurunu düzenle">
-            ${escapeHtml(rateInfoText)}
-          </button>`
-        : "";
-
       const blockTitlePrefix = filterVal === "paid_only"
         ? "Tahsilatı Tamamlanan Liste"
         : "Ödenmeyen Taksit Listesi";
 
-      const bodyHtml = visibleRows.length
-        ? visibleRows
-            .map((r) => `
-              <tr>
-                <td>${escapeHtml(r.studentName)}</td>
-                <td>${escapeHtml(r.typeLabel)}</td>
-                <td class="num">${currency(r.amount)}</td>
-                <td class="num">${currency(r.paid)}</td>
-                <td class="num"><strong>${currency(r.remaining)}</strong></td>
-                <td class="pg-status-cell ${r.status}">${escapeHtml(r.statusText)}</td>
-              </tr>`)
-            .join("")
-        : `<tr><td colspan="6" style="text-align:center;color:#526071;padding:14px;">Bu ay için gösterilecek kayıt bulunmuyor.</td></tr>`;
-
-      return `
-        <div class="pg-month-block">
-          <div class="pg-month-block-head">
-            <h3 class="pg-month-block-title">${escapeHtml(blockTitlePrefix)} - ${escapeHtml(m.label)}</h3>
-            <div class="pg-month-tags">
-              <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
-              <span class="pg-month-remaining-tag">Kalan Borç: ${currency(m.remaining)}</span>
-              ${rateButtonHtml}
-            </div>
-          </div>
-          <table class="pg-statement-table">
-            <thead>
-              <tr>
-                <th>ÖĞRENCİ</th>
-                <th>TÜR</th>
-                <th class="num">TAKSİT</th>
-                <th class="num">ÖDENEN</th>
-                <th class="num">KALAN</th>
-                <th class="center">DURUM</th>
-              </tr>
-            </thead>
-            <tbody>${bodyHtml}</tbody>
-            <tfoot>
-              <tr>
-                <td colspan="2">Toplam (${visibleRows.length} taksit)</td>
-                <td class="num">${currency(rowSumAmount)}</td>
-                <td class="num">${currency(rowSumPaid)}</td>
-                <td class="num">${currency(rowSumRemaining)}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>`;
+      return renderBlockCard({
+        titleText: `${blockTitlePrefix} - ${m.label}`,
+        collected: m.collected,
+        remaining: m.remaining,
+        rows: visibleRows,
+        monthKeyForRate: m.key,
+        monthLabelForRate: m.label,
+        showMonthColumn: false,
+      });
     })
     .join("");
+
+  blocksEl.innerHTML = stationeryHtml + monthlyHtml;
 }
+
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const usdRates = loadMonthlyUsdRates();
@@ -2900,7 +3034,13 @@ function monthlyReportHtml(months, filterLabel) {
       const sumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
       const sumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
       const sumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
-      const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
+      const hasRemaining = Number(m.remaining || 0) > 0;
+      const ratePillHtml = !m.skipRate && hasRemaining
+        ? `<span class="rate-pill">${escapeHtml(buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining).rateInfoText)}</span>`
+        : "";
+      const blockHeading = m.skipRate
+        ? escapeHtml(m.label)
+        : `Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}`;
 
       const rowsHtml = visibleRows
         .map(
@@ -2919,11 +3059,11 @@ function monthlyReportHtml(months, filterLabel) {
       return `
         <div class="block">
           <div class="block-head">
-            <h3>Ödenmeyen Taksit Listesi - ${escapeHtml(m.label)}</h3>
+            <h3>${blockHeading}</h3>
             <div class="head-pills">
-              <span class="collected-pill">Ay Tahsilatı: ${currency(m.collected)}</span>
+              <span class="collected-pill">Tahsilat: ${currency(m.collected)}</span>
               <span class="remaining-pill">Kalan Borç: ${currency(m.remaining)}</span>
-              <span class="rate-pill">${escapeHtml(rateInfoText)}</span>
+              ${ratePillHtml}
             </div>
           </div>
           <table>
@@ -2999,13 +3139,13 @@ function monthlyReportHtml(months, filterLabel) {
           </div>
           <div class="doc-right">
             <div>Düzenleme: <strong>${escapeHtml(generatedAt)}</strong></div>
-            <div>${months.length} ay</div>
+            <div>${months.length} bölüm</div>
           </div>
         </div>
 
         <div class="kpis">
           <div class="kpi"><span>Taksit Tutarı</span><strong>${currency(totalAmount)}</strong></div>
-          <div class="kpi pos"><span>Ay Tahsilatı</span><strong>${currency(totalCollected)}</strong></div>
+          <div class="kpi pos"><span>Tahsilat</span><strong>${currency(totalCollected)}</strong></div>
           <div class="kpi"><span>Ödenen (Taksit)</span><strong>${currency(totalPaid)}</strong></div>
           <div class="kpi due"><span>Kalan Borç</span><strong>${currency(totalRemaining)}</strong></div>
         </div>
@@ -3027,7 +3167,7 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 
   ws.columns = [
     { key: "student", width: 28 },
-    { key: "type", width: 14 },
+    { key: "type", width: 22 },
     { key: "amount", width: 16 },
     { key: "paid", width: 16 },
     { key: "remaining", width: 16 },
@@ -3040,7 +3180,7 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
   titleRow.font = { bold: true, size: 13, color: { argb: "FF1B365D" } };
   titleRow.height = 24;
 
-  const subRow = ws.addRow([`Filtre: ${filterLabel}`, "", "", "", "", `Ay Sayısı: ${months.length}`]);
+  const subRow = ws.addRow([`Filtre: ${filterLabel}`, "", "", "", "", `Bölüm Sayısı: ${months.length}`]);
   ws.mergeCells(subRow.number, 1, subRow.number, 4);
   ws.mergeCells(subRow.number, 5, subRow.number, 6);
   subRow.font = { italic: true, size: 10, color: { argb: "FF475569" } };
@@ -3048,12 +3188,16 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 
   for (const m of months) {
     const visibleRows = m.filteredItems || m.items;
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
+    const hasRemaining = Number(m.remaining || 0) > 0;
+    const rateInfoText = !m.skipRate && hasRemaining
+      ? buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining).rateInfoText
+      : "";
+    const sectionTitle = m.skipRate ? m.label : `Ödenmeyen Taksit Listesi - ${m.label}`;
 
     const sectionRow = ws.addRow([
-      `Ödenmeyen Taksit Listesi - ${m.label}`,
+      sectionTitle,
       "",
-      `Ay Tahsilatı: ${currency(m.collected)}`,
+      `Tahsilat: ${currency(m.collected)}`,
       `Kalan Borç: ${currency(m.remaining)}`,
       rateInfoText,
       "",
@@ -3068,9 +3212,11 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
     sectionRow.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
     sectionRow.getCell(4).font = { bold: true, size: 10, color: { argb: "FFB91C1C" } };
     sectionRow.getCell(4).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEE2E2" } };
-    sectionRow.getCell(5).alignment = { horizontal: "center", vertical: "middle" };
-    sectionRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FF1E3A8A" } };
-    sectionRow.getCell(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
+    if (rateInfoText) {
+      sectionRow.getCell(5).alignment = { horizontal: "center", vertical: "middle" };
+      sectionRow.getCell(5).font = { bold: true, size: 10, color: { argb: "FF1E3A8A" } };
+      sectionRow.getCell(5).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
+    }
     sectionRow.height = 22;
 
     const headerRow = ws.addRow(["ÖĞRENCİ", "TÜR", "TAKSİT", "ÖDENEN", "KALAN", "DURUM"]);
@@ -3168,8 +3314,25 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 }
 
 async function exportMonthlyReportPdf() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const html = monthlyReportHtml(months, filterLabel);
+  const { months, stationeryBlock, filterLabel } = getReportViewData();
+  const combinedForHtml = [
+    ...(stationeryBlock.rows.length
+      ? [{
+          key: "stationery_top",
+          label: stationeryBlock.title,
+          collected: stationeryBlock.collected,
+          remaining: stationeryBlock.remaining,
+          filteredItems: stationeryBlock.rows.map((r) => ({
+            ...r,
+            typeLabel: r.monthLabel ? `${r.typeLabel} (${r.monthLabel})` : r.typeLabel,
+          })),
+          items: [],
+          skipRate: true,
+        }]
+      : []),
+    ...months,
+  ];
+  const html = monthlyReportHtml(combinedForHtml, filterLabel);
   const fileName = `aylik-finansal-rapor-${localDateKey(new Date())}.pdf`;
 
   if (typeof window.tahsilatApi?.saveDailyPdf === "function") {
@@ -3195,8 +3358,25 @@ async function exportMonthlyReportPdf() {
 }
 
 async function exportMonthlyReportExcel() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
+  const { months, stationeryBlock, filterLabel } = getReportViewData();
+  const combinedForExcel = [
+    ...(stationeryBlock.rows.length
+      ? [{
+          key: "stationery_top",
+          label: stationeryBlock.title,
+          collected: stationeryBlock.collected,
+          remaining: stationeryBlock.remaining,
+          filteredItems: stationeryBlock.rows.map((r) => ({
+            ...r,
+            typeLabel: r.monthLabel ? `${r.typeLabel} (${r.monthLabel})` : r.typeLabel,
+          })),
+          items: [],
+          skipRate: true,
+        }]
+      : []),
+    ...months,
+  ];
+  const xlsxBuffer = await buildMonthlyReportExcelBuffer(combinedForExcel, filterLabel);
 
   if (xlsxBuffer) {
     const bytes = new Uint8Array(xlsxBuffer);
@@ -3235,10 +3415,13 @@ async function exportMonthlyReportExcel() {
   const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
 
   const rows = [
-    ["Ay", "Ay Tahsilatı", "Kalan Borç", "Kur Durumu", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
+    ["Bölüm", "Tahsilat", "Kalan Borç", "Kur Durumu", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
   ];
-  months.forEach((m) => {
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
+  combinedForExcel.forEach((m) => {
+    const hasRemaining = Number(m.remaining || 0) > 0;
+    const rateInfoText = !m.skipRate && hasRemaining
+      ? buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining).rateInfoText
+      : "";
     (m.filteredItems || m.items).forEach((r) => {
       rows.push([
         m.label,
@@ -3274,7 +3457,6 @@ async function exportMonthlyReportExcel() {
     filters: [{ name: "Excel CSV", extensions: ["csv"] }],
   });
 }
-
 function getMondayKey(dateInput) {
   const date = parseLocalDate(dateInput) || new Date();
   const day = date.getDay();
