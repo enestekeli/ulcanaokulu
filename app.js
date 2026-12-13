@@ -42,6 +42,93 @@ const state = {
   businessDate: null,
 };
 
+const currentUser = {
+  id: null,
+  email: "",
+  name: "",
+};
+
+function syncCurrentUserFromSession(session) {
+  currentUser.id = session?.user?.id || session?.id || null;
+  currentUser.email = String(session?.user?.email || session?.email || "").trim().toLocaleLowerCase("tr-TR");
+  currentUser.name = String(
+    session?.user?.user_metadata?.full_name ||
+    session?.user?.user_metadata?.name ||
+    session?.name ||
+    ""
+  ).trim();
+}
+
+function isAdmin() {
+  return state.role === "admin";
+}
+
+function isReceiptCreatedByAdmin(receipt) {
+  if (!receipt) return false;
+  const roleVal = String(
+    receipt.createdByRole || receipt.created_by_role || receipt.creatorRole || ""
+  ).trim().toLocaleLowerCase("tr-TR");
+  if (roleVal === "admin") return true;
+
+  const creatorName = String(receipt.createdByName || receipt.created_by_name || "").trim().toLocaleLowerCase("tr-TR");
+  if (creatorName.includes("admin")) return true;
+
+  return false;
+}
+
+function isReceiptOwnedByCurrentUser(receipt) {
+  if (!receipt) return false;
+  if (isReceiptCreatedByAdmin(receipt)) return false;
+
+  const receiptUserId = receipt.createdById || receipt.created_by || receipt.userId || receipt.user_id || null;
+  if (currentUser.id && receiptUserId) {
+    return String(currentUser.id) === String(receiptUserId);
+  }
+
+  const receiptCreatorName = String(receipt.createdByName || receipt.created_by_name || "").trim().toLocaleLowerCase("tr-TR");
+  if (currentUser.name && receiptCreatorName) {
+    return currentUser.name.toLocaleLowerCase("tr-TR") === receiptCreatorName;
+  }
+
+  if (currentUser.email && receiptCreatorName) {
+    return currentUser.email === receiptCreatorName;
+  }
+
+  return !isReceiptCreatedByAdmin(receipt);
+}
+
+function canManageReceipt(receipt) {
+  if (!receipt) return false;
+  if (isAdmin()) return true;
+  if (isReceiptCreatedByAdmin(receipt)) return false;
+  return isReceiptOwnedByCurrentUser(receipt);
+}
+
+function can(action, payload = null) {
+  if (isAdmin()) return true;
+
+  switch (action) {
+    case "student:delete":
+    case "day:close":
+    case "day:reopen":
+    case "data:export":
+    case "data:import":
+    case "data:restore":
+      return false;
+    case "receipt:edit":
+    case "receipt:delete":
+      return canManageReceipt(payload);
+    default:
+      return true;
+  }
+}
+
+function assertPermission(action, payload = null, message = "Bu işlem için yetkiniz bulunmuyor.") {
+  if (!can(action, payload)) {
+    throw new Error(message);
+  }
+}
+
 const els = {
   savedCount: document.querySelector("#savedCount"),
   navStudents: document.querySelector("#navStudents"),
@@ -168,6 +255,38 @@ function runAction(action, { write = false } = {}) {
 function applyPermissions() {
   renderDayStatus();
   renderPaymentAvailability();
+
+  const deleteStudentBtn = document.querySelector("#deleteStudentBtn");
+  if (deleteStudentBtn) {
+    const hasStudentId = Boolean(document.querySelector("#studentId")?.value);
+    deleteStudentBtn.hidden = !hasStudentId || !can("student:delete");
+  }
+
+  const exportBtn = document.querySelector("#exportBtn");
+  if (exportBtn) exportBtn.hidden = !can("data:export");
+
+  const templateBtn = document.querySelector("#excelTemplateBtn");
+  if (templateBtn) templateBtn.hidden = !can("data:export");
+
+  const importBtn = document.querySelector("#excelImportBtn");
+  if (importBtn) importBtn.hidden = !can("data:import");
+
+  const backupBtn = document.querySelector("#backupBtn");
+  if (backupBtn) backupBtn.hidden = !can("data:export");
+
+  const quickBackupBtn = document.querySelector("#quickBackupBtn");
+  if (quickBackupBtn) quickBackupBtn.hidden = !can("data:export");
+
+  const restoreBtn = document.querySelector("#restoreBtn");
+  if (restoreBtn) restoreBtn.hidden = !can("data:restore");
+
+  const mockDataBtn = document.querySelector("#mockDataBtn");
+  if (mockDataBtn) mockDataBtn.hidden = !can("data:restore");
+
+  if (els.dataMenu) {
+    const visibleItems = [...els.dataMenu.querySelectorAll(".menu-panel button")].filter((btn) => !btn.hidden);
+    els.dataMenu.hidden = visibleItems.length === 0;
+  }
 }
 
 function apply(result) {
@@ -648,7 +767,8 @@ function renderDayStatus() {
   const record = dayRecord(day);
   const closure = record?.closed ? record : null;
   const isClosed = Boolean(closure);
-  const isAdmin = state.role === "admin";
+  const canClose = can("day:close");
+  const canReopen = can("day:reopen");
   const isFuture = day > paymentDay();
 
   els.dayStatus.textContent = isClosed ? "Gün kapalı" : "Gün açık";
@@ -659,10 +779,10 @@ function renderDayStatus() {
       ? "İleri tarih kapatılamaz."
       : "Ödeme alınabilir.";
 
-  els.closeDayBtn.hidden = !isAdmin || isClosed;
-  els.reopenDayBtn.hidden = !isAdmin || !isClosed;
-  els.closeDayBtn.disabled = writeBusy || isFuture;
-  els.reopenDayBtn.disabled = writeBusy;
+  els.closeDayBtn.hidden = !canClose || isClosed;
+  els.reopenDayBtn.hidden = !canReopen || !isClosed;
+  els.closeDayBtn.disabled = writeBusy || isFuture || !canClose;
+  els.reopenDayBtn.disabled = writeBusy || !canReopen;
 }
 
 function renderPaymentAvailability() {
@@ -691,7 +811,11 @@ function renderPaymentAvailability() {
 }
 
 async function changeDayClosed(closed) {
-  if (state.role !== "admin") return;
+  assertPermission(
+    closed ? "day:close" : "day:reopen",
+    null,
+    closed ? "Gün kapatma yetkiniz bulunmuyor." : "Günü yeniden açma yetkiniz bulunmuyor."
+  );
   const day = selectedDailyDate();
   const expectedVersion = dayRecord(day)?.version || 0;
   const approved = await window.tahsilatApi.confirm({
@@ -733,6 +857,7 @@ function getDailyRows(date = selectedDailyDate()) {
         paidAt: localDateLabel(receipt.date),
         receiptNumber: receipt.number || "",
         receiptId: receipt.id,
+        receiptObj: receipt,
       };
     })
     .sort((a, b) => a.studentName.localeCompare(b.studentName, "tr-TR") || a.receiptNumber.localeCompare(b.receiptNumber, "tr-TR"));
@@ -795,7 +920,7 @@ function renderDailyCollections() {
           <div class="cell right"><div class="value">${currency(row.amount)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(row.method)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(row.motherPhone || row.fatherPhone || "-")}</div></div>
-          <div class="cell"><div class="value muted">${escapeHtml(row.note || "-")}</div><div class="row-actions">${receiptActions({ id: row.receiptId, date: row.paidAt })}</div></div>
+          <div class="cell"><div class="value muted">${escapeHtml(row.note || "-")}</div><div class="row-actions">${receiptActions(row.receiptObj)}</div></div>
         </div>`
       )
       .join("");
@@ -861,7 +986,7 @@ function renderReceipts() {
           )}</div></div>
           <div class="cell right"><div class="value">${currency(receipt.amount)}</div></div>
           <div class="cell"><div class="value muted">${escapeHtml(receipt.method || "—")}${
-            state.role === "admin" && receipt.createdByName
+            receipt.createdByName
               ? ` · <span class="staff-tag" title="Tahsilatı kaydeden kullanıcı">${escapeHtml(receipt.createdByName)}</span>`
               : ""
           }</div></div>
@@ -894,7 +1019,7 @@ function openStudentModal(student) {
   document.querySelector("#startMonth").value = student?.startMonth ?? 9;
   document.querySelector("#installmentCount").value = tuitionInstallments.length || 9;
   els.modalTitle.textContent = student ? "Öğrenciyi düzenle" : "Öğrenci ekle";
-  els.deleteStudentBtn.hidden = !student;
+  els.deleteStudentBtn.hidden = !student || !can("student:delete");
   updatePlanPreview();
   renderInstallmentEditor(tuitionInstallments.length ? tuitionInstallments : null, { useExistingAmounts: true });
   els.studentModal.showModal();
@@ -1113,6 +1238,7 @@ async function saveStudent(event) {
 }
 
 async function deleteStudent() {
+  assertPermission("student:delete", null, "Öğrenci silme yetkiniz bulunmuyor.");
   const id = document.querySelector("#studentId").value;
   const student = state.students.find((item) => item.id === id);
   if (!student) return;
@@ -1956,6 +2082,7 @@ async function exportDailyExcel() {
 }
 
 async function exportData() {
+  assertPermission("data:export", null, "Veri dışa aktarma yetkiniz bulunmuyor.");
   const rows = [
     ["Öğrenci", "Anne", "Anne Telefon", "Baba", "Baba Telefon", "Eğitim Toplamı", "Kırtasiye", "Toplam", "Ödenen", "Kalan", "Taksit Sayısı"],
     ...state.students.map((student) => {
@@ -1989,6 +2116,7 @@ async function exportData() {
 }
 
 async function downloadStudentExcelTemplate() {
+  assertPermission("data:export", null, "Excel şablonu indirme yetkiniz bulunmuyor.");
   const result = await window.tahsilatApi.saveStudentExcelTemplate();
   if (result?.canceled) return;
 
@@ -2010,6 +2138,7 @@ async function downloadStudentExcelTemplate() {
 }
 
 async function importStudentExcel() {
+  assertPermission("data:import", null, "Excel içe aktarma yetkiniz bulunmuyor.");
   operationStatus("Excel dosyası okunuyor...", true);
   const file = await window.tahsilatApi.openStudentExcel();
   operationStatus("");
@@ -2082,6 +2211,7 @@ async function importStudentExcel() {
 }
 
 async function backupData() {
+  assertPermission("data:export", null, "Yedek dışa aktarma yetkiniz bulunmuyor.");
   const result = await window.tahsilatApi.saveFile({
     content: store.snapshot(),
     fileName: `tahsilat-yedek-${localDateKey(new Date())}.json`,
@@ -2108,6 +2238,7 @@ async function backupData() {
 }
 
 async function restoreData() {
+  assertPermission("data:restore", null, "Toplu veri yükleme/silme yetkiniz bulunmuyor.");
   const file = await window.tahsilatApi.openFile({
     title: "Yedek dosyası seç",
     filters: [{ name: "Tahsilat yedeği", extensions: ["json"] }],
@@ -2161,6 +2292,7 @@ async function restoreData() {
 }
 
 async function loadMockData() {
+  assertPermission("data:restore", null, "Mock veri yükleme yetkiniz bulunmuyor.");
   const approved = await window.tahsilatApi.confirm({
     title: "Mock veri yüklenecek",
     message: "Mevcut kayıtlar test verisiyle değiştirilsin mi?",
@@ -2306,6 +2438,9 @@ function clearScreen() {
   state.role = null;
   state.businessDate = null;
   state.search = "";
+  currentUser.id = null;
+  currentUser.email = "";
+  currentUser.name = "";
   if (els.searchInput) els.searchInput.value = "";
   importDraft = null;
   operationStatus("");
@@ -2375,6 +2510,7 @@ async function openGate() {
   }
 
   state.role = session.role || "personel";
+  syncCurrentUserFromSession(session);
   if (els.gate) els.gate.hidden = true;
   if (els.appShell) els.appShell.hidden = false;
   await startApp();
@@ -2391,18 +2527,27 @@ async function logout() {
 }
 
 function receiptActions(receipt) {
-  if (state.role !== "admin") return "";
+  if (!receipt || (!can("receipt:edit", receipt) && !can("receipt:delete", receipt))) return "";
   const closed = Boolean(dayClosure(localDateKey(receipt.date)));
-  return '<button class="small-button" type="button" data-action="edit-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Düzenle</button>' +
-    '<button class="small-button danger" type="button" data-action="void-receipt" data-id="' + escapeHtml(receipt.id) + '" ' + (closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : '') + '>Sil</button>';
+  const disabledAttr = closed ? 'disabled title="Önce tahsilat gününü yeniden açın"' : "";
+
+  const editBtn = can("receipt:edit", receipt)
+    ? `<button class="small-button" type="button" data-action="edit-receipt" data-id="${escapeHtml(receipt.id)}" ${disabledAttr}>Düzenle</button>`
+    : "";
+
+  const deleteBtn = can("receipt:delete", receipt)
+    ? `<button class="small-button danger" type="button" data-action="void-receipt" data-id="${escapeHtml(receipt.id)}" ${disabledAttr}>Sil</button>`
+    : "";
+
+  return `${editBtn}${deleteBtn}`;
 }
 
 function openReceiptEdit(id) {
   const receipt = state.receipts.find((item) => item.id === id);
   const student = state.students.find((item) => item.id === receipt?.studentId);
-  if (state.role !== "admin" || !receipt || !student || dayClosure(localDateKey(receipt.date))) return;
+  if (!receipt || !student || !can("receipt:edit", receipt) || dayClosure(localDateKey(receipt.date))) return;
   receiptEditDraft = { receiptId: id, expectedVersion: student.version };
-  document.querySelector("#receiptEditSummary").textContent = receipt.studentName + ' · ' + receipt.number + ' · ' + receipt.date;
+  document.querySelector("#receiptEditSummary").textContent = `${receipt.studentName} · ${receipt.number} · ${receipt.date}`;
   const input = document.querySelector("#receiptEditAmount");
   input.value = receipt.amount.toLocaleString("tr-TR");
   input.setCustomValidity("");
@@ -2413,11 +2558,12 @@ function openReceiptEdit(id) {
 
 async function deleteReceipt(id) {
   const receipt = state.receipts.find((item) => item.id === id);
-  if (state.role !== "admin" || !receipt) return;
+  if (!receipt) return;
+  assertPermission("receipt:delete", receipt, "Bu makbuzu silme yetkiniz bulunmuyor.");
   if (dayClosure(localDateKey(receipt.date))) throw new Error("Önce tahsilat gününü yeniden açın.");
   const approved = await window.tahsilatApi.confirm({
     title: "Tahsilatı sil",
-    message: receipt.studentName + ' için ' + currency(receipt.amount) + ' tahsilat silinsin mi?',
+    message: `${receipt.studentName} için ${currency(receipt.amount)} tahsilat silinsin mi?`,
     detail: "Makbuz iptal edilir ve tutar öğrencinin kalan borcuna geri eklenir.",
   });
   if (!approved) return;
@@ -2520,6 +2666,7 @@ function buildMonthlyTuitionReport() {
         }];
 
     items.forEach((line) => {
+      if (line.type === "stationery" || String(line.period || "").toLocaleLowerCase("tr-TR").includes("kırtasiye")) return;
       const dueYear = Number(line.dueYear || receipt.dueYear || currentYear);
       let monthIndex = monthNames.findIndex((m) => m === line.month);
       if (monthIndex < 0 && receipt.month) {
@@ -2755,6 +2902,7 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
 
   return { monthUsdRate, rateDelta, rateInfoText, rateBadgeClass };
 }
+
 function isStationeryRow(row) {
   const t = String(row?.typeLabel || row?.type || "").trim().toLocaleLowerCase("tr-TR");
   return t === "kırtasiye" || t === "stationery";
@@ -3457,6 +3605,7 @@ async function exportMonthlyReportExcel() {
     filters: [{ name: "Excel CSV", extensions: ["csv"] }],
   });
 }
+
 function getMondayKey(dateInput) {
   const date = parseLocalDate(dateInput) || new Date();
   const day = date.getDay();
@@ -3894,18 +4043,18 @@ function bindEvents() {
   document.querySelector("#cancelPaymentBtn")?.addEventListener("click", () => els.paymentModal?.close());
   document.querySelector("#closeBulkPaymentModal")?.addEventListener("click", () => els.bulkPaymentModal?.close());
   document.querySelector("#cancelBulkPaymentBtn")?.addEventListener("click", () => els.bulkPaymentModal?.close());
-  document.querySelector("#exportBtn")?.addEventListener("click", exportData);
+  document.querySelector("#exportBtn")?.addEventListener("click", runAction(exportData));
   els.studentStatementPdfBtn?.addEventListener("click", exportStudentStatementPdf);
   document.querySelector("#dailyPdfBtn")?.addEventListener("click", exportDailyPdf);
   document.querySelector("#dailyExcelBtn")?.addEventListener("click", exportDailyExcel);
   els.closeDayBtn?.addEventListener("click", runAction(() => changeDayClosed(true), { write: true }));
   els.reopenDayBtn?.addEventListener("click", runAction(() => changeDayClosed(false), { write: true }));
-  document.querySelector("#excelTemplateBtn")?.addEventListener("click", downloadStudentExcelTemplate);
+  document.querySelector("#excelTemplateBtn")?.addEventListener("click", runAction(downloadStudentExcelTemplate));
   document.querySelector("#excelImportBtn")?.addEventListener("click", runAction(importStudentExcel, { write: true }));
-  document.querySelector("#backupBtn")?.addEventListener("click", backupData);
-  document.querySelector("#quickBackupBtn")?.addEventListener("click", backupData);
-  document.querySelector("#mockDataBtn")?.addEventListener("click", loadMockData);
-  document.querySelector("#restoreBtn")?.addEventListener("click", restoreData);
+  document.querySelector("#backupBtn")?.addEventListener("click", runAction(backupData));
+  document.querySelector("#quickBackupBtn")?.addEventListener("click", runAction(backupData));
+  document.querySelector("#mockDataBtn")?.addEventListener("click", runAction(loadMockData, { write: true }));
+  document.querySelector("#restoreBtn")?.addEventListener("click", runAction(restoreData, { write: true }));
   els.studentForm?.addEventListener("submit", runAction(saveStudent, { write: true }));
   els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
   els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
@@ -4096,7 +4245,9 @@ function bindEvents() {
   document.querySelector("#receiptEditForm")?.addEventListener(
     "submit",
     runAction(async () => {
-      if (state.role !== "admin" || !receiptEditDraft) return;
+      if (!receiptEditDraft) return;
+      const targetReceipt = state.receipts.find((item) => item.id === receiptEditDraft.receiptId);
+      assertPermission("receipt:edit", targetReceipt, "Bu makbuzu düzenleme yetkiniz bulunmuyor.");
       const amount = parseMoney(document.querySelector("#receiptEditAmount")?.value);
       if (!Number.isFinite(amount) || amount <= 0) throw new Error("Geçerli bir tutar girin.");
       apply(
@@ -4196,7 +4347,7 @@ function bindEvents() {
     clearTimeout(timer);
     if (el) { el.textContent = ""; el.classList.remove("visible"); }
 
-    if (state.role !== "admin") return;
+    if (!isAdmin()) return;
     store.killSwitch().then(() => openGate()).catch(() => {});
   });
 })();
