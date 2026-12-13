@@ -37,7 +37,9 @@
   font-size: 14px;
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -98,7 +100,6 @@ td.num {
   display: none !important;
 }
 
-/* Buton kuralları display:inline-flex verdiği için [hidden] tek başına yetmiyor. */
 [hidden] {
   display: none !important;
 }
@@ -163,6 +164,7 @@ td.num {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -176,6 +178,7 @@ td.num {
   background: transparent;
   font-size: 13.5px;
   font-weight: 500;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .nav-item:hover {
@@ -184,7 +187,6 @@ td.num {
 }
 
 .nav-item.active {
-  position: relative;
   color: #fff;
   background: rgba(255, 255, 255, 0.075);
   font-weight: 600;
@@ -199,6 +201,30 @@ td.num {
   width: 2px;
   border-radius: 2px;
   background: var(--gold-lit);
+}
+
+.nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nav-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.72;
+}
+
+.nav-item.active .nav-icon,
+.nav-item:hover .nav-icon {
+  opacity: 1;
 }
 
 .nav-count {
@@ -487,40 +513,37 @@ td.num {
 /* ---------------------------------------------- özet şeridi */
 
 .summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 240px;
   align-items: center;
-  justify-content: space-between;
-  gap: 28px;
+  gap: 24px;
   margin-bottom: 16px;
-  padding: 14px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
-  border-radius: var(--r);
+  border-radius: 8px;
   background: var(--panel);
+  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
 }
 
 .summary-figures {
-  display: flex;
-  align-items: stretch;
-  gap: 26px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
 }
 
 .figure {
-  position: relative;
-  padding-right: 26px;
+  padding-right: 0;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+
+.figure:first-child {
+  padding-left: 0;
+  border-left: 0;
 }
 
 .figure + .figure::before {
-  content: "";
-  position: absolute;
-  left: -26px;
-  top: 2px;
-  bottom: 2px;
-  width: 1px;
-  background: var(--line);
-}
-
-.figure:last-child {
-  padding-right: 0;
+  display: none;
 }
 
 .figure span {
@@ -534,7 +557,7 @@ td.num {
 
 .figure strong {
   display: block;
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -587,16 +610,18 @@ td.num {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
-  padding: 10px 14px;
+  margin-bottom: 14px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: #f6f4ef;
+  border-radius: 8px;
+  background: var(--panel-alt);
 }
 
-.backup-strip strong,
-.backup-strip span {
-  display: block;
+.backup-strip > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .backup-strip strong {
@@ -605,7 +630,7 @@ td.num {
 }
 
 .backup-strip span {
-  margin-top: 2px;
+  margin-top: 0;
   color: var(--ink-3);
   font-size: 12px;
 }
@@ -615,8 +640,9 @@ td.num {
 .panel {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--r);
+  border-radius: 8px;
   background: var(--panel);
+  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
 }
 
 .panel-header {
@@ -859,7 +885,6 @@ td.actions-cell {
   padding-right: 14px;
 }
 
-/* Ad, öğrencinin taksit aylarını açar: satırın kendi detay bağlantısı. */
 .person-link {
   display: block;
   max-width: 100%;
@@ -881,7 +906,6 @@ td.actions-cell {
   text-decoration-color: var(--line-2);
 }
 
-/* geciken satır için sol kenar işareti */
 tr.is-overdue td:first-child {
   box-shadow: inset 2px 0 0 var(--bad);
 }
@@ -916,6 +940,30 @@ tr.is-overdue td:first-child {
 
 .money.due {
   color: var(--ink);
+}
+
+td.actions-cell .small-button.accent {
+  color: var(--ink);
+  background: #f2efe9;
+  border-color: var(--line-2);
+  font-weight: 600;
+}
+
+td.actions-cell .small-button.accent:hover:not(:disabled) {
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+tr.is-overdue td.actions-cell .small-button.accent {
+  color: #fff;
+  background: var(--bad);
+  border-color: var(--bad);
+}
+
+tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
+  background: #87281e;
+  border-color: #87281e;
 }
 
 /* ---------------------------------------------- ilerleme */
@@ -1014,6 +1062,14 @@ tr.is-overdue td:first-child {
   padding: 6px 0 10px;
 }
 
+#receiptsView .search {
+  min-width: 240px;
+}
+
+#receiptMethodFilter {
+  min-width: 140px;
+}
+
 .day-closing {
   display: flex;
   align-items: center;
@@ -1085,8 +1141,6 @@ tr.is-overdue td:first-child {
   padding: 6px 0 10px;
 }
 
-/* Ay grupları katlanır: yüz öğrencide açık listeyi taramak mümkün değil,
-   başlıklar özet verir, iş yapılacak ay tıklanarak açılır. */
 .month-group {
   border-bottom: 1px solid var(--line);
 }
@@ -1162,9 +1216,17 @@ tr.is-overdue td:first-child {
 .group-head .group-pdf {
   flex: none;
   margin-left: 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
 }
 
-/* Makbuzda tahsilatı kaydeden kullanıcı (yalnızca admin görür). */
+.group-head .group-pdf:hover {
+  border-color: var(--line-2);
+  background: var(--panel);
+  color: var(--ink);
+}
+
 .staff-tag {
   color: var(--ink-2);
   font-weight: 600;
@@ -1227,8 +1289,6 @@ tr.is-overdue td:first-child {
 
 .row {
   display: grid;
-  /* Her satır kendi grid'i olduğu için son sütunlar sabit genişlikte olmalı;
-     "auto" bırakılırsa fr sütunları satırdan satıra kayar ve başlık hizalanmaz. */
   grid-template-columns:
     minmax(138px, 1.3fr) minmax(128px, 1fr) minmax(82px, 0.65fr)
     minmax(82px, 0.65fr) minmax(82px, 0.65fr) 78px 92px;
@@ -1261,12 +1321,13 @@ tr.is-overdue td:first-child {
 
 .receipt-row {
   grid-template-columns:
-    minmax(112px, 0.8fr) minmax(130px, 1.1fr) minmax(88px, 0.7fr)
-    minmax(84px, 0.6fr) minmax(78px, 0.6fr) minmax(76px, 0.6fr) 108px;
+    minmax(125px, 0.9fr) minmax(135px, 1.1fr) minmax(90px, 0.7fr)
+    minmax(85px, 0.6fr) minmax(110px, 0.8fr) minmax(82px, 0.6fr) 210px;
 }
 
 .receipt-row .row-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  gap: 5px;
 }
 
 .daily-row {
@@ -1275,7 +1336,6 @@ tr.is-overdue td:first-child {
     minmax(88px, 0.7fr) minmax(112px, 0.8fr) minmax(130px, 1fr);
 }
 
-/* Sütun etiketleri: liste başına bir kez, satırlarda tekrar etmez. */
 .list-head {
   padding-top: 0;
   padding-bottom: 7px;
@@ -1338,6 +1398,21 @@ dialog {
   box-shadow: 0 24px 60px rgba(22, 23, 27, 0.24);
 }
 
+dialog[open] {
+  animation: modalIn 0.16s ease-out;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 dialog::backdrop {
   background: rgba(22, 23, 27, 0.42);
 }
@@ -1366,6 +1441,10 @@ dialog:has(.compact) {
   margin-top: 3px;
   color: var(--ink-3);
   font-size: 12.5px;
+}
+
+.modal-head {
+  margin-bottom: 10px;
 }
 
 fieldset {
@@ -1668,13 +1747,234 @@ fieldset:last-of-type .form-grid {
   text-align: right;
 }
 
+/* ============================================================================
+   OYUN GRUBU & AYLIK FİNANSAL RAPOR
+   ============================================================================ */
+#playgroupView .summary-strip,
+#pgReportView .summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+#playgroupView .stat-card,
+#pgReportView .stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 16px;
+  border: 1px solid #d5dde8;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+#playgroupView .stat-card span,
+#pgReportView .stat-card span {
+  font-size: 12px;
+  color: #526071;
+}
+
+#playgroupView .stat-card strong,
+#pgReportView .stat-card strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: #102a43;
+  font-variant-numeric: tabular-nums;
+}
+
+#pgReportView .stat-card strong.pos {
+  color: #15803d;
+}
+
+#pgReportView .stat-card strong.due {
+  color: #b91c1c;
+}
+
+.pg-statement-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pg-month-block {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.pg-month-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.pg-month-block-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #102a43;
+}
+
+.pg-month-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pg-month-collected-tag {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #15803d;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-month-remaining-tag {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-month-rate-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-month-rate-tag.up {
+  color: #9a3412;
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.pg-month-rate-tag.down {
+  color: #15803d;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.pg-statement-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.pg-statement-table thead th {
+  background: #1b365d;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 9px 12px;
+  text-align: left;
+  border: 1px solid #1b365d;
+  white-space: nowrap;
+}
+
+.pg-statement-table thead th.num {
+  text-align: right;
+}
+
+.pg-statement-table thead th.center {
+  text-align: center;
+}
+
+.pg-statement-table tbody td {
+  padding: 8px 12px;
+  border: 1px solid #dce3ec;
+  color: #151922;
+  vertical-align: middle;
+}
+
+.pg-statement-table tbody tr:nth-child(even) td {
+  background: #fbfcfd;
+}
+
+.pg-statement-table tbody tr:hover td {
+  background: #f1f5f9;
+}
+
+.pg-statement-table td.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-statement-table td.pg-status-cell {
+  text-align: center;
+  font-weight: 600;
+  white-space: nowrap;
+  width: 110px;
+}
+
+.pg-statement-table td.pg-status-cell.overdue {
+  background: #f8d7da;
+  color: #842029;
+}
+
+.pg-statement-table td.pg-status-cell.open {
+  background: #fff3cd;
+  color: #664d03;
+}
+
+.pg-statement-table td.pg-status-cell.paid {
+  background: #d1e7dd;
+  color: #0f5132;
+}
+
+.pg-statement-table tfoot td {
+  padding: 9px 12px;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pg-statement-table tfoot td.num {
+  text-align: right;
+}
+
 /* ---------------------------------------------- duyarlı */
 
 @media (max-width: 1080px) {
   .summary {
-    flex-direction: column;
-    align-items: stretch;
+    grid-template-columns: 1fr;
     gap: 16px;
+  }
+
+  .summary-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .figure:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
   }
 
   .summary-progress {
@@ -1683,6 +1983,13 @@ fieldset:last-of-type .form-grid {
 
   .daily-summary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  #playgroupView .summary-strip,
+  #pgReportView .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1750,36 +2057,43 @@ fieldset:last-of-type .form-grid {
     grid-template-columns: 1fr;
   }
 
+  #receiptsView .panel-tools {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
   .search,
   .field-inline select {
     min-width: 0;
   }
 
-  .table-wrap {
+  /* Genel tablo mobil kartları: #pgReportView .pg-statement-table hariç */
+  #studentsView .table-wrap {
     overflow: visible;
   }
 
-  table,
-  thead,
-  tbody,
-  tr,
-  th,
-  td {
+  #studentsView table,
+  #studentsView thead,
+  #studentsView tbody,
+  #studentsView tr,
+  #studentsView th,
+  #studentsView td {
     display: block;
   }
 
-  thead {
+  #studentsView thead {
     display: none;
   }
 
-  tbody {
+  #studentsView tbody {
     display: grid;
     gap: 10px;
     padding: 10px;
     background: #f6f4ef;
   }
 
-  tbody tr {
+  #studentsView tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(104px, auto);
     gap: 9px 12px;
@@ -1789,32 +2103,32 @@ fieldset:last-of-type .form-grid {
     background: var(--panel);
   }
 
-  tbody tr:hover td {
+  #studentsView tbody tr:hover td {
     background: transparent;
   }
 
-  tr.is-overdue td:first-child {
+  #studentsView tr.is-overdue td:first-child {
     box-shadow: none;
   }
 
-  tr.is-overdue {
+  #studentsView tr.is-overdue {
     border-color: var(--bad-line);
     box-shadow: inset 2px 0 0 var(--bad);
   }
 
-  td {
+  #studentsView td {
     height: auto;
     padding: 0;
     border-bottom: 0;
     white-space: normal;
   }
 
-  th:first-child,
-  td:first-child {
+  #studentsView th:first-child,
+  #studentsView td:first-child {
     padding-left: 0;
   }
 
-  td::before {
+  #studentsView td::before {
     content: attr(data-mobile-label);
     display: block;
     margin-bottom: 2px;
@@ -1825,46 +2139,109 @@ fieldset:last-of-type .form-grid {
     text-transform: uppercase;
   }
 
-  td.col-name,
-  td.actions-cell {
+  #studentsView td.col-name,
+  #studentsView td.actions-cell {
     grid-column: 1 / -1;
     width: auto;
     max-width: none;
   }
 
-  td.col-name::before,
-  td.actions-cell::before {
+  #studentsView td.col-name::before,
+  #studentsView td.actions-cell::before {
     display: none;
   }
 
-  td:nth-child(2)::before { content: "Anne"; }
-  td:nth-child(3)::before { content: "Baba"; }
-  td:nth-child(4)::before { content: "İlerleme"; }
-  td:nth-child(5)::before { content: "Ödenen"; }
-  td:nth-child(6)::before { content: "Eğitim kalan"; }
-  td:nth-child(7)::before { content: "Kırtasiye kalan"; }
-  td:nth-child(8)::before { content: "Durum"; }
+  #studentsView td:nth-child(2)::before { content: "Anne"; }
+  #studentsView td:nth-child(3)::before { content: "Baba"; }
+  #studentsView td:nth-child(4)::before { content: "İlerleme"; }
+  #studentsView td:nth-child(5)::before { content: "Ödenen"; }
+  #studentsView td:nth-child(6)::before { content: "Eğitim kalan"; }
+  #studentsView td:nth-child(7)::before { content: "Kırtasiye kalan"; }
+  #studentsView td:nth-child(8)::before { content: "Durum"; }
 
-  td:nth-child(2),
-  td:nth-child(3) {
+  #studentsView td:nth-child(2),
+  #studentsView td:nth-child(3) {
     max-width: none;
   }
 
-  td:nth-child(2) .person,
-  td:nth-child(3) .person {
+  #studentsView td:nth-child(2) .person,
+  #studentsView td:nth-child(3) .person {
     min-width: 0;
   }
 
-  td.num {
+  #studentsView td.num {
     text-align: left;
   }
 
-  td.actions-cell .row-actions {
+  #studentsView td.actions-cell .row-actions {
     justify-content: stretch;
   }
 
-  td.actions-cell .row-actions button {
+  #studentsView td.actions-cell .row-actions button {
     flex: 1;
+  }
+
+  /* Rapor tablosu: mobilde 6 sütununu koruyarak yatay kaydırmalı göster */
+  #pgReportView .pg-month-block {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #pgReportView .pg-statement-table {
+    display: table;
+    min-width: 580px;
+    width: 100%;
+  }
+
+  #pgReportView .pg-statement-table thead {
+    display: table-header-group;
+  }
+
+  #pgReportView .pg-statement-table tbody {
+    display: table-row-group;
+    padding: 0;
+    gap: 0;
+    background: transparent;
+  }
+
+  #pgReportView .pg-statement-table tfoot {
+    display: table-footer-group;
+  }
+
+  #pgReportView .pg-statement-table tr {
+    display: table-row;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  #pgReportView .pg-statement-table th,
+  #pgReportView .pg-statement-table td {
+    display: table-cell;
+    height: auto;
+    padding: 8px 10px;
+    border: 1px solid #dce3ec;
+    white-space: nowrap;
+  }
+
+  #pgReportView .pg-statement-table th {
+    border-color: #1b365d;
+  }
+
+  #pgReportView .pg-statement-table tfoot td {
+    border-color: #cbd5e1;
+  }
+
+  #pgReportView .pg-statement-table td::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  #pgReportView .pg-statement-table td.num {
+    text-align: right;
   }
 
   .row,
@@ -1902,6 +2279,10 @@ fieldset:last-of-type .form-grid {
     min-height: 32px;
   }
 
+  .receipt-row .row-actions {
+    flex-wrap: wrap;
+  }
+
   .day-closing,
   .backup-strip {
     align-items: stretch;
@@ -1931,12 +2312,20 @@ fieldset:last-of-type .form-grid {
     max-height: 42dvh;
   }
 }
-```[cite: 2, 3]
 
-Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği için menü ve **Çıkış yap** butonunun rahatça yan yana durabilmesi adına `560px` altı blokta `.sidebar { gap: 8px; padding: 8px 10px; }` şeklinde bırakman yeterli[cite: 3].
 @media (max-width: 560px) {
   :root {
     font-size: 13px;
+  }
+
+  #playgroupView .summary-strip,
+  #pgReportView .summary-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .pg-month-block-head {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .group-head {
@@ -1960,7 +2349,7 @@ Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği içi
   }
 
   .sidebar {
-    gap: 10px;
+    gap: 8px;
     padding: 8px 10px;
   }
 
@@ -2038,17 +2427,17 @@ Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği içi
     min-width: 0;
   }
 
-  tbody {
+  #studentsView tbody {
     padding: 8px;
   }
 
-  tbody tr,
+  #studentsView tbody tr,
   .row {
     margin: 8px;
     padding: 10px;
   }
 
-  tbody tr {
+  #studentsView tbody tr {
     grid-template-columns: 1fr;
   }
 
@@ -2093,10 +2482,15 @@ Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği içi
   z-index: 9999;
   user-select: none;
 }
-.kill-console.visible { opacity: 1; }
+
+.kill-console.visible {
+  opacity: 1;
+}
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .kill-console { color: rgba(255,255,255,0.1); }
+  :root:not([data-theme="light"]) .kill-console {
+    color: rgba(255, 255, 255, 0.1);
+  }
 }
 
 /* ---------------------------------------------- giris kapisi */
@@ -2168,7 +2562,6 @@ Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği içi
   font-size: 12.5px;
 }
 
-/* Engel ekrani: sebep ne olursa olsun ayni metin, ayirt edici tek sey kod. */
 .gate-blocked {
   display: grid;
   justify-items: center;
@@ -2205,790 +2598,24 @@ Küçük ekranlarda (`@media (max-width: 560px)`) `.brand-text` gizlendiği içi
 .gate-blocked .ghost-button {
   margin-top: 8px;
 }
-/* Import status remains visible while the table is in use. */
-.operation-status { display: flex; align-items: center; gap: 12px; padding: 10px 0; color: #146c43; font-size: 14px; }
-.operation-status progress { width: 100px; height: 6px; flex: 0 0 100px; accent-color: #146c43; }
-.operation-status span { overflow-wrap: anywhere; min-width: 0; }
-[hidden] { display: none !important; }
 
-/* ==============================================================
-   UI İYİLEŞTİRME KATMANI (styles.css sonuna eklenebilir)
-   ============================================================== */
-
-/* 1. Özet şeridini dengeli 4+1 kart yapısına çevir */
-.summary {
-  display: grid;
-  grid-template-columns: 1fr 240px;
-  align-items: center;
-  gap: 24px;
-  padding: 16px 20px;
-  box-shadow: 0 1px 2px rgba(26, 26, 24, 0.03);
-}
-
-.summary-figures {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.figure {
-  padding-right: 0;
-  padding-left: 16px;
-  border-left: 1px solid var(--line);
-}
-
-.figure:first-child {
-  padding-left: 0;
-  border-left: 0;
-}
-
-.figure + .figure::before {
-  display: none;
-}
-
-.figure strong {
-  font-size: 20px;
-}
-
-/* 2. Yedekleme şeridini ince, tek satırlık bilgi bandına indirge */
-.backup-strip {
-  padding: 8px 14px;
-  margin-bottom: 14px;
-  background: var(--panel-alt);
-}
-
-.backup-strip > div {
+.operation-status {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.backup-strip span {
-  margin-top: 0;
-}
-
-/* 3. Öğrenci tablosundaki "Ödeme al" butonlarını sakinleştir */
-td.actions-cell .small-button.accent {
-  color: var(--ink);
-  background: #f2efe9;
-  border-color: var(--line-2);
-  font-weight: 600;
-}
-
-td.actions-cell .small-button.accent:hover:not(:disabled) {
-  color: #fff;
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-/* Sadece geciken satırlarda "Ödeme al" belirgin kalsın */
-tr.is-overdue td.actions-cell .small-button.accent {
-  color: #fff;
-  background: var(--bad);
-  border-color: var(--bad);
-}
-
-tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
-  background: #87281e;
-  border-color: #87281e;
-}
-
-/* 4. Makbuz satırındaki 4 butonu tek satıra al */
-.receipt-row {
-  grid-template-columns:
-    minmax(125px, 0.9fr) minmax(135px, 1.1fr) minmax(90px, 0.7fr)
-    minmax(85px, 0.6fr) minmax(110px, 0.8fr) minmax(82px, 0.6fr) 210px;
-}
-
-.receipt-row .row-actions {
-  flex-wrap: nowrap;
-  gap: 5px;
-}
-
-/* 5. Ödeme Takibi'ndeki "Ödenmeyen PDF" butonlarını sadeleştir */
-.group-head .group-pdf {
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-2);
-}
-
-.group-head .group-pdf:hover {
-  border-color: var(--line-2);
-  background: var(--panel);
-  color: var(--ink);
-}
-
-/* 6. Makbuz düzenleme modalı başlık uyumu */
-.modal-head {
-  margin-bottom: 10px;
-}
-
-@media (max-width: 1080px) {
-  .summary {
-    grid-template-columns: 1fr;
-  }
-  .summary-figures {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .figure:nth-child(odd) {
-    padding-left: 0;
-    border-left: 0;
-  }
-}
-
-/* ==============================================================
-   TASARIM İYİLEŞTİRME KATMANI (styles.css sonuna ekle)
-   ============================================================== */
-
-/* Kenar çubuğu ikonları ve yumuşak geçiş */
-.nav-item {
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.nav-label {
-  display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
+  padding: 10px 0;
+  color: #146c43;
+  font-size: 14px;
+}
+
+.operation-status progress {
+  width: 100px;
+  height: 6px;
+  flex: 0 0 100px;
+  accent-color: #146c43;
+}
+
+.operation-status span {
+  overflow-wrap: anywhere;
   min-width: 0;
-}
-
-.nav-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.72;
-}
-
-.nav-item.active .nav-icon,
-.nav-item:hover .nav-icon {
-  opacity: 1;
-}
-
-/* Özet şeridi: 4 dengeli metrik + ilerleme çubuğu */
-.summary {
-  display: grid;
-  grid-template-columns: 1fr 240px;
-  align-items: center;
-  gap: 24px;
-  padding: 18px 20px;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
-}
-
-.summary-figures {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.figure {
-  padding-right: 0;
-  padding-left: 18px;
-  border-left: 1px solid var(--line);
-}
-
-.figure:first-child {
-  padding-left: 0;
-  border-left: 0;
-}
-
-.figure + .figure::before {
-  display: none;
-}
-
-.figure strong {
-  font-size: 20px;
-}
-
-/* Yedekleme şeridi: ince, tek satırlık bilgi bandı */
-.backup-strip {
-  padding: 8px 14px;
-  margin-bottom: 14px;
-  border-radius: 8px;
-  background: var(--panel-alt);
-}
-
-.backup-strip > div {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.backup-strip span {
-  margin-top: 0;
-}
-
-/* Ana panellerde hafif derinlik */
-.panel {
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.03);
-}
-
-/* Öğrenci tablosu: sakin "Ödeme al" butonları, gecikenlerde kırmızı vurgu */
-td.actions-cell .small-button.accent {
-  color: var(--ink);
-  background: #f2efe9;
-  border-color: var(--line-2);
-  font-weight: 600;
-}
-
-td.actions-cell .small-button.accent:hover:not(:disabled) {
-  color: #fff;
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-tr.is-overdue td.actions-cell .small-button.accent {
-  color: #fff;
-  background: var(--bad);
-  border-color: var(--bad);
-}
-
-tr.is-overdue td.actions-cell .small-button.accent:hover:not(:disabled) {
-  background: #87281e;
-  border-color: #87281e;
-}
-
-/* Ödeme Takibi: "Ödenmeyen PDF" butonlarını sadeleştir */
-.group-head .group-pdf {
-  border-color: transparent;
-  background: transparent;
-  color: var(--ink-2);
-}
-
-.group-head .group-pdf:hover {
-  border-color: var(--line-2);
-  background: var(--panel);
-  color: var(--ink);
-}
-
-/* Makbuzlar: arama/filtre alanı ve tek satır aksiyon butonları */
-#receiptsView .search {
-  min-width: 240px;
-}
-
-#receiptMethodFilter {
-  min-width: 140px;
-}
-
-.receipt-row {
-  grid-template-columns:
-    minmax(125px, 0.9fr) minmax(135px, 1.1fr) minmax(90px, 0.7fr)
-    minmax(85px, 0.6fr) minmax(110px, 0.8fr) minmax(82px, 0.6fr) 210px;
-}
-
-.receipt-row .row-actions {
-  flex-wrap: nowrap;
-  gap: 5px;
-}
-
-/* Diyalog giriş animasyonu */
-dialog[open] {
-  animation: modalIn 0.16s ease-out;
-}
-
-@keyframes modalIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@media (max-width: 1080px) {
-  .summary {
-    grid-template-columns: 1fr;
-  }
-  .summary-figures {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .figure:nth-child(odd) {
-    padding-left: 0;
-    border-left: 0;
-  }
-}
-
-@media (max-width: 900px) {
-  #receiptsView .panel-tools {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-  .receipt-row .row-actions {
-    flex-wrap: wrap;
-  }
-}
-
-/* /* ============================================================================
-   OYUN GRUBU & AYLIK FİNANSAL RAPOR — KURUMSAL TABLO TASARIMI
-   ============================================================================ */
-#playgroupView .summary-strip,
-#pgReportView .summary-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
-}
-
-#playgroupView .stat-card,
-#pgReportView .stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px 18px;
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 12px;
-  background: var(--surface, #ffffff);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-
-#playgroupView .stat-card span,
-#pgReportView .stat-card span {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted, #64748b);
-}
-
-#playgroupView .stat-card strong,
-#pgReportView .stat-card strong {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text, #0f172a);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-}
-
-#pgReportView .stat-card strong.pos {
-  color: #15803d;
-}
-
-#pgReportView .stat-card strong.due {
-  color: #b91c1c;
-}
-
-#pgReportView .table-wrap,
-#playgroupView .table-wrap {
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: 12px;
-  background: var(--surface, #ffffff);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  overflow-x: auto;
-}
-
-.pg-finance-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 13.5px;
-}
-
-.pg-finance-table thead th {
-  padding: 12px 16px;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted, #64748b);
-  background: #f8fafc;
-  border-bottom: 1px solid var(--border, #e2e8f0);
-  white-space: nowrap;
-}
-
-.pg-finance-table thead th.num {
-  text-align: right;
-}
-
-.pg-finance-table tbody td {
-  padding: 14px 16px;
-  border-bottom: 1px solid #eef2f6;
-  vertical-align: top;
-  color: var(--text, #0f172a);
-}
-
-.pg-finance-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.pg-finance-table tbody tr:hover td {
-  background: #f8fafc;
-}
-
-.pg-finance-table td.num {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-finance-table .money {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-finance-table .money.pos {
-  color: #15803d;
-}
-
-.pg-finance-table .money.due {
-  color: #b91c1c;
-}
-
-.pg-finance-table .money.zero {
-  color: var(--muted, #94a3b8);
-  font-weight: 500;
-}
-
-.pg-month-cell {
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--text, #0f172a);
-}
-
-.pg-col-ratio {
-  min-width: 148px;
-}
-
-.pg-ratio-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 2px;
-}
-
-.pg-ratio-bar {
-  flex: 1;
-  height: 8px;
-  border-radius: 999px;
-  background: #e2e8f0;
-  overflow: hidden;
-  min-width: 72px;
-}
-
-.pg-ratio-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: #2563eb;
-}
-
-.pg-ratio-bar.complete > i {
-  background: #16a34a;
-}
-
-.pg-ratio-text {
-  min-width: 38px;
-  text-align: right;
-  font-size: 12.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text, #0f172a);
-}
-
-/* Ödemeyen öğrenciler: alt alta temiz satır listesi */
-.pg-unpaid-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 240px;
-}
-
-.pg-unpaid-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 5px 10px;
-  border-radius: 7px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  font-size: 12.5px;
-  line-height: 1.3;
-}
-
-.pg-unpaid-name {
-  font-weight: 500;
-  color: #7f1d1d;
-}
-
-.pg-unpaid-amount {
-  font-weight: 700;
-  color: #991b1b;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-settled-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #15803d;
-  white-space: nowrap;
-}
-
-.pg-finance-table tfoot td {
-  padding: 13px 16px;
-  font-weight: 700;
-  background: #f8fafc;
-  border-top: 2px solid var(--border, #cbd5e1);
-  color: var(--text, #0f172a);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-@media (max-width: 960px) {
-  #playgroupView .summary-strip,
-  #pgReportView .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 560px) {
-  #playgroupView .summary-strip,
-  #pgReportView .summary-strip {
-    grid-template-columns: 1fr;
-  }
-}
-}
-/* ============================================================================
-   AYLIK RAPOR — ÖDENMEYEN TAKSİT & TAHSİLAT LİSTESİ DÜZENİ
-   ============================================================================ */
-#pgReportView .summary-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-#pgReportView .stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 14px 16px;
-  border: 1px solid #d5dde8;
-  border-radius: 8px;
-  background: #ffffff;
-}
-
-#pgReportView .stat-card span {
-  font-size: 12px;
-  color: #526071;
-}
-
-#pgReportView .stat-card strong {
-  font-size: 18px;
-  font-weight: 700;
-  color: #102a43;
-  font-variant-numeric: tabular-nums;
-}
-
-#pgReportView .stat-card strong.pos {
-  color: #15803d;
-}
-
-#pgReportView .stat-card strong.due {
-  color: #b91c1c;
-}
-
-.pg-statement-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.pg-month-block {
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  background: #ffffff;
-  overflow: hidden;
-}
-
-.pg-month-block-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  background: #f8fafc;
-  border-bottom: 1px solid #cbd5e1;
-}
-
-.pg-month-block-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  color: #102a43;
-}
-
-.pg-month-collected-tag {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #15803d;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  padding: 4px 10px;
-  border-radius: 6px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-statement-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.pg-statement-table thead th {
-  background: #1b365d;
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  padding: 9px 12px;
-  text-align: left;
-  border: 1px solid #1b365d;
-  white-space: nowrap;
-}
-
-.pg-statement-table thead th.num,
-.pg-statement-table thead th.center {
-  text-align: right;
-}
-
-.pg-statement-table thead th.center {
-  text-align: center;
-}
-
-.pg-statement-table tbody td {
-  padding: 8px 12px;
-  border: 1px solid #dce3ec;
-  color: #151922;
-  vertical-align: middle;
-}
-
-.pg-statement-table tbody tr:nth-child(even) td {
-  background: #fbfcfd;
-}
-
-.pg-statement-table tbody tr:hover td {
-  background: #f1f5f9;
-}
-
-.pg-statement-table td.num {
-  text-align: right;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-statement-table td.pg-status-cell {
-  text-align: center;
-  font-weight: 600;
-  white-space: nowrap;
-  width: 110px;
-}
-
-.pg-statement-table td.pg-status-cell.overdue {
-  background: #f8d7da;
-  color: #842029;
-}
-
-.pg-statement-table td.pg-status-cell.open {
-  background: #fff3cd;
-  color: #664d03;
-}
-
-.pg-statement-table td.pg-status-cell.paid {
-  background: #d1e7dd;
-  color: #0f5132;
-}
-
-.pg-statement-table tfoot td {
-  padding: 9px 12px;
-  background: #e2e8f0;
-  border: 1px solid #cbd5e1;
-  font-weight: 700;
-  color: #0f172a;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.pg-statement-table tfoot td.num {
-  text-align: right;
-}
-
-@media (max-width: 900px) {
-  #pgReportView .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .pg-statement-table {
-    display: block;
-    overflow-x: auto;
-  }
-}
-
-@media (max-width: 560px) {
-  #pgReportView .summary-strip {
-    grid-template-columns: 1fr;
-  }
-
-  .pg-month-block-head {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-.pg-month-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.pg-month-remaining-tag {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #b91c1c;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  padding: 4px 10px;
-  border-radius: 6px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.pg-month-rate-tag {
-  font-size: 12px;
-  font-weight: 600;
-  color: #1e3a8a;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  padding: 4px 10px;
-  border-radius: 6px;
-  white-space: nowrap;
-  cursor: pointer;
-  font-variant-numeric: tabular-nums;
-}
-
-.pg-month-rate-tag.up {
-  color: #9a3412;
-  background: #fff7ed;
-  border-color: #fed7aa;
-}
-
-.pg-month-rate-tag.down {
-  color: #15803d;
-  background: #f0fdf4;
-  border-color: #bbf7d0;
 }
