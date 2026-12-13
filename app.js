@@ -2756,7 +2756,7 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
   return { monthUsdRate, rateDelta, rateInfoText, rateBadgeClass };
 }
 
-function renderPlaygroupMonthlyReport() {
+ffunction renderPlaygroupMonthlyReport() {
   const summaryEl = document.querySelector("#pgReportSummary");
   const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
   if (!summaryEl || !blocksEl) return;
@@ -2807,13 +2807,18 @@ function renderPlaygroupMonthlyReport() {
       const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
       const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
       const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
-      const { rateInfoText, rateBadgeClass } = buildMonthRateMeta(
-        m.key,
-        m.label,
-        usdRates,
-        currentUsdRate,
-        m.remaining
-      );
+      const hasRemaining = Number(m.remaining || 0) > 0;
+      const { rateInfoText, rateBadgeClass } = hasRemaining
+        ? buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining)
+        : { rateInfoText: "", rateBadgeClass: "" };
+
+      const rateButtonHtml = hasRemaining
+        ? `<button class="pg-month-rate-tag ${rateBadgeClass}" type="button"
+            data-pg-report-action="edit-rate" data-month-key="${m.key}" data-month-label="${escapeHtml(m.label)}"
+            title="Bu ayın dolar kurunu düzenle">
+            ${escapeHtml(rateInfoText)}
+          </button>`
+        : "";
 
       const blockTitlePrefix = filterVal === "paid_only"
         ? "Tahsilatı Tamamlanan Liste"
@@ -2840,11 +2845,7 @@ function renderPlaygroupMonthlyReport() {
             <div class="pg-month-tags">
               <span class="pg-month-collected-tag">Ay Tahsilatı: ${currency(m.collected)}</span>
               <span class="pg-month-remaining-tag">Kalan Borç: ${currency(m.remaining)}</span>
-              <button class="pg-month-rate-tag ${rateBadgeClass}" type="button"
-                data-pg-report-action="edit-rate" data-month-key="${m.key}" data-month-label="${escapeHtml(m.label)}"
-                title="Bu ayın dolar kurunu düzenle">
-                ${escapeHtml(rateInfoText)}
-              </button>
+              ${rateButtonHtml}
             </div>
           </div>
           <table class="pg-statement-table">
@@ -2873,7 +2874,6 @@ function renderPlaygroupMonthlyReport() {
     })
     .join("");
 }
-
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const usdRates = loadMonthlyUsdRates();
