@@ -2661,15 +2661,16 @@ function formatUsdRate(val) {
   return `${Number(val).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺`;
 }
 
-function computeUsdRateDelta(monthRate, currentRate) {
+function computeUsdRateDelta(monthRate, currentRate, remainingTl = 0) {
   if (!Number.isFinite(monthRate) || monthRate <= 0 || !Number.isFinite(currentRate) || currentRate <= 0) {
     return null;
   }
-  const diffTl = currentRate - monthRate;
-  const pct = ((currentRate - monthRate) / monthRate) * 100;
-  return { diffTl, pct };
+  const rateRatio = currentRate / monthRate;
+  const pct = (rateRatio - 1) * 100;
+  const rem = Math.max(0, Number(remainingTl || 0));
+  const fxLossTl = rem * (rateRatio - 1);
+  return { pct, fxLossTl };
 }
-
 async function ensureMonthUsdRateFetched(monthKey) {
   if (typeof window.tahsilatApi?.fetchMonthlyUsdRate !== "function") return null;
   const keyStr = String(monthKey);
@@ -2714,17 +2715,20 @@ function editMonthUsdRate(monthKey, monthLabel) {
   renderPlaygroupMonthlyReport();
 }
 
-function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate) {
+function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, remainingTl = 0) {
   const monthUsdRate = getMonthUsdRate(monthKey, usdRates);
   if (!monthUsdRate) {
     ensureMonthUsdRateFetched(monthKey);
   }
 
-  const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate);
+  const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate, remainingTl);
+  const lossFormatted = rateDelta
+    ? `${rateDelta.fxLossTl >= 0 ? "+" : "-"}${Math.abs(Math.round(rateDelta.fxLossTl)).toLocaleString("tr-TR")} ₺ kur farkı`
+    : "";
 
   const rateInfoText = monthUsdRate
     ? rateDelta
-      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`
+      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) · ${lossFormatted}`
       : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
     : `${monthLabel} kuru çekiliyor...`;
 
