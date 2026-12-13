@@ -2731,14 +2731,15 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
     ensureMonthUsdRateFetched(monthKey);
   }
 
+  const hasRemaining = Math.max(0, Number(remainingTl || 0)) > 0;
   const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate, remainingTl);
-  const usdLossText = rateDelta
-    ? `${rateDelta.usdLoss < 0 ? "-" : ""}${formatUsdAmount(Math.abs(rateDelta.usdLoss))} dolar`
+  const usdLossText = rateDelta && hasRemaining
+    ? ` ${rateDelta.usdLoss < 0 ? "-" : ""}${formatUsdAmount(Math.abs(rateDelta.usdLoss))} dolar`
     : "";
 
   const rateInfoText = monthUsdRate
     ? rateDelta
-      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) ${usdLossText}`
+      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)${usdLossText}`
       : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
     : isFutureMonth
       ? `Gelecek ay · Kur girilmedi`
