@@ -2732,16 +2732,13 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
   }
 
   const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate, remainingTl);
-  const tlDiffFormatted = rateDelta
-    ? `${rateDelta.fxLossTl >= 0 ? "+" : "-"}${Math.abs(Math.round(rateDelta.fxLossTl)).toLocaleString("tr-TR")} ₺`
-    : "";
-  const usdLossFormatted = rateDelta
-    ? `${rateDelta.usdLoss >= 0 ? "" : "-"}${formatUsdAmount(Math.abs(rateDelta.usdLoss))}`
+  const usdLossText = rateDelta
+    ? `${rateDelta.usdLoss < 0 ? "-" : ""}${formatUsdAmount(Math.abs(rateDelta.usdLoss))} dolar`
     : "";
 
   const rateInfoText = monthUsdRate
     ? rateDelta
-      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) · ${tlDiffFormatted} kur farkından dolayı ${usdLossFormatted} dolar kaybı`
+      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) ${usdLossText}`
       : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
     : isFutureMonth
       ? `Gelecek ay · Kur girilmedi`
