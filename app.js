@@ -2661,6 +2661,11 @@ function formatUsdRate(val) {
   return `${Number(val).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺`;
 }
 
+function formatUsdAmount(val) {
+  if (!Number.isFinite(Number(val))) return "0,00 $";
+  return `${Number(val).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}
+
 function computeUsdRateDelta(monthRate, currentRate, remainingTl = 0) {
   if (!Number.isFinite(monthRate) || monthRate <= 0 || !Number.isFinite(currentRate) || currentRate <= 0) {
     return null;
@@ -2669,10 +2674,13 @@ function computeUsdRateDelta(monthRate, currentRate, remainingTl = 0) {
   const pct = (rateRatio - 1) * 100;
   const rem = Math.max(0, Number(remainingTl || 0));
   const fxLossTl = rem * (rateRatio - 1);
-  return { pct, fxLossTl };
+  const usdLoss = fxLossTl / currentRate;
+  return { pct, fxLossTl, usdLoss };
 }
+
 async function ensureMonthUsdRateFetched(monthKey) {
   if (typeof window.tahsilatApi?.fetchMonthlyUsdRate !== "function") return null;
+  if (Number(monthKey) > currentMonthKey()) return null;
   const keyStr = String(monthKey);
   if (fxFetchInFlight.has(keyStr)) return null;
 
@@ -2717,20 +2725,27 @@ function editMonthUsdRate(monthKey, monthLabel) {
 
 function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, remainingTl = 0) {
   const monthUsdRate = getMonthUsdRate(monthKey, usdRates);
-  if (!monthUsdRate) {
+  const isFutureMonth = Number(monthKey) > currentMonthKey();
+
+  if (!monthUsdRate && !isFutureMonth) {
     ensureMonthUsdRateFetched(monthKey);
   }
 
   const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate, remainingTl);
-  const lossFormatted = rateDelta
-    ? `${rateDelta.fxLossTl >= 0 ? "+" : "-"}${Math.abs(Math.round(rateDelta.fxLossTl)).toLocaleString("tr-TR")} ₺ kur farkı`
+  const tlDiffFormatted = rateDelta
+    ? `${rateDelta.fxLossTl >= 0 ? "+" : "-"}${Math.abs(Math.round(rateDelta.fxLossTl)).toLocaleString("tr-TR")} ₺`
+    : "";
+  const usdLossFormatted = rateDelta
+    ? `${rateDelta.usdLoss >= 0 ? "" : "-"}${formatUsdAmount(Math.abs(rateDelta.usdLoss))}`
     : "";
 
   const rateInfoText = monthUsdRate
     ? rateDelta
-      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) · ${lossFormatted}`
+      ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%) · ${tlDiffFormatted} kur farkından dolayı ${usdLossFormatted} dolar kaybı`
       : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
-    : `${monthLabel} kuru çekiliyor...`;
+    : isFutureMonth
+      ? `Gelecek ay · Kur girilmedi`
+      : `${monthLabel} kuru çekiliyor...`;
 
   const rateBadgeClass = rateDelta
     ? rateDelta.pct > 0
@@ -2794,7 +2809,13 @@ function renderPlaygroupMonthlyReport() {
       const rowSumAmount = visibleRows.reduce((s, r) => s + Number(r.amount || 0), 0);
       const rowSumPaid = visibleRows.reduce((s, r) => s + Number(r.paid || 0), 0);
       const rowSumRemaining = visibleRows.reduce((s, r) => s + Number(r.remaining || 0), 0);
-      const { rateInfoText, rateBadgeClass } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
+      const { rateInfoText, rateBadgeClass } = buildMonthRateMeta(
+        m.key,
+        m.label,
+        usdRates,
+        currentUsdRate,
+        m.remaining
+      );
 
       const blockTitlePrefix = filterVal === "paid_only"
         ? "Tahsilatı Tamamlanan Liste"
@@ -2881,7 +2902,7 @@ function monthlyReportHtml(months, filterLabel) {
       const sumAmount = visibleRows.reduce((s, r) => s + r.amount, 0);
       const sumPaid = visibleRows.reduce((s, r) => s + r.paid, 0);
       const sumRemaining = visibleRows.reduce((s, r) => s + r.remaining, 0);
-      const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
+      const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
 
       const rowsHtml = visibleRows
         .map(
@@ -3029,7 +3050,7 @@ async function buildMonthlyReportExcelBuffer(months, filterLabel) {
 
   for (const m of months) {
     const visibleRows = m.filteredItems || m.items;
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
+    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
 
     const sectionRow = ws.addRow([
       `Ödenmeyen Taksit Listesi - ${m.label}`,
@@ -3219,7 +3240,7 @@ async function exportMonthlyReportExcel() {
     ["Ay", "Ay Tahsilatı", "Kalan Borç", "Kur Durumu", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
   ];
   months.forEach((m) => {
-    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate);
+    const { rateInfoText } = buildMonthRateMeta(m.key, m.label, usdRates, currentUsdRate, m.remaining);
     (m.filteredItems || m.items).forEach((r) => {
       rows.push([
         m.label,
