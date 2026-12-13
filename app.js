@@ -2429,6 +2429,8 @@ async function deleteReceipt(id) {
 // OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
 // ============================================================================
 const PLAYGROUP_STORAGE_KEY = "ulc_playgroup_v1";
+const PG_USD_RATES_KEY = "ulc_monthly_usd_rates_v1";
+const fxFetchInFlight = new Set();
 
 const playgroupState = {
   students: [],
@@ -2631,7 +2633,6 @@ function getFilteredMonthlyReportMonths() {
 
   return { allMonths, months, filterLabel, filterVal };
 }
-const PG_USD_RATES_KEY = "ulc_monthly_usd_rates_v1";
 
 function loadMonthlyUsdRates() {
   try {
@@ -2643,7 +2644,11 @@ function loadMonthlyUsdRates() {
 }
 
 function saveMonthlyUsdRates(rates) {
-  localStorage.setItem(PG_USD_RATES_KEY, JSON.stringify(rates || {}));
+  try {
+    localStorage.setItem(PG_USD_RATES_KEY, JSON.stringify(rates || {}));
+  } catch {
+    // Depolama hatası yoksayılır
+  }
 }
 
 function getMonthUsdRate(monthKey, ratesMap = loadMonthlyUsdRates()) {
@@ -2665,6 +2670,35 @@ function computeUsdRateDelta(monthRate, currentRate) {
   return { diffTl, pct };
 }
 
+async function ensureMonthUsdRateFetched(monthKey) {
+  if (typeof window.tahsilatApi?.fetchMonthlyUsdRate !== "function") return null;
+  const keyStr = String(monthKey);
+  if (fxFetchInFlight.has(keyStr)) return null;
+
+  const year = Math.floor(Number(monthKey) / 12);
+  const monthIndex = ((Number(monthKey) % 12) + 12) % 12;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIndex)) return null;
+
+  fxFetchInFlight.add(keyStr);
+  try {
+    const rate = await window.tahsilatApi.fetchMonthlyUsdRate({ year, monthIndex });
+    if (Number.isFinite(Number(rate)) && Number(rate) > 0) {
+      const rates = loadMonthlyUsdRates();
+      if (Number(rates[keyStr]) !== Number(rate)) {
+        rates[keyStr] = Number(rate);
+        saveMonthlyUsdRates(rates);
+        if (state.activeView === "pgReport") {
+          renderPlaygroupMonthlyReport();
+        }
+      }
+      return Number(rate);
+    }
+    return null;
+  } finally {
+    fxFetchInFlight.delete(keyStr);
+  }
+}
+
 function editMonthUsdRate(monthKey, monthLabel) {
   const rates = loadMonthlyUsdRates();
   const currentVal = rates[String(monthKey)] ?? "";
@@ -2682,13 +2716,17 @@ function editMonthUsdRate(monthKey, monthLabel) {
 
 function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate) {
   const monthUsdRate = getMonthUsdRate(monthKey, usdRates);
+  if (!monthUsdRate) {
+    ensureMonthUsdRateFetched(monthKey);
+  }
+
   const rateDelta = computeUsdRateDelta(monthUsdRate, currentUsdRate);
 
   const rateInfoText = monthUsdRate
     ? rateDelta
       ? `Kur: ${formatUsdRate(monthUsdRate)} → ${formatUsdRate(currentUsdRate)} (${rateDelta.pct >= 0 ? "+" : ""}${rateDelta.pct.toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`
       : `Ay Kuru: ${formatUsdRate(monthUsdRate)}`
-    : `${monthLabel} kuru girilmedi`;
+    : `${monthLabel} kuru çekiliyor...`;
 
   const rateBadgeClass = rateDelta
     ? rateDelta.pct > 0
@@ -2726,6 +2764,9 @@ function renderPlaygroupMonthlyReport() {
   const usdRates = loadMonthlyUsdRates();
   const nowKey = currentMonthKey();
   const currentUsdRate = getMonthUsdRate(nowKey, usdRates);
+  if (!currentUsdRate) {
+    ensureMonthUsdRateFetched(nowKey);
+  }
 
   summaryEl.innerHTML = `
     <div class="stat-card"><span>Planlanan Tutar</span><strong>${currency(totalPlanned)}</strong></div>
@@ -3210,154 +3251,6 @@ async function exportMonthlyReportExcel() {
     filters: [{ name: "Excel CSV", extensions: ["csv"] }],
   });
 }
-async function exportMonthlyReportExcel() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
-
-  if (xlsxBuffer) {
-    const bytes = new Uint8Array(xlsxBuffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    const base64 = btoa(binary);
-
-    if (typeof window.tahsilatApi?.saveBase64File === "function") {
-      await window.tahsilatApi.saveBase64File({
-        base64,
-        fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`,
-        title: "Aylık raporu Excel olarak kaydet",
-        filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
-      });
-      return;
-    }
-
-    const blob = new Blob([xlsxBuffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  const rows = [
-    ["Ay", "Ay Tahsilatı", "Kalan Borç", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
-  ];
-  months.forEach((m) => {
-    (m.filteredItems || m.items).forEach((r) => {
-      rows.push([
-        m.label,
-        m.collected,
-        m.remaining,
-        r.studentName,
-        r.typeLabel,
-        r.amount,
-        r.paid,
-        r.remaining,
-        r.statusText,
-      ]);
-    });
-  });
-
-  const csv = rows
-    .map((row) =>
-      row
-        .map((cell) => {
-          let value = String(cell ?? "");
-          if (typeof cell === "string" && /^[\s]*[=+@-]/.test(value)) value = "'" + value;
-          return `"${value.replaceAll('"', '""')}"`;
-        })
-        .join(";")
-    )
-    .join("\n");
-
-  await window.tahsilatApi?.saveFile?.({
-    content: `\ufeff${csv}`,
-    fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.csv`,
-    title: "Aylık raporu kaydet",
-    filters: [{ name: "Excel CSV", extensions: ["csv"] }],
-  });
-}
-
-async function exportMonthlyReportExcel() {
-  const { months, filterLabel } = getFilteredMonthlyReportMonths();
-  const xlsxBuffer = await buildMonthlyReportExcelBuffer(months, filterLabel);
-
-  if (xlsxBuffer) {
-    const bytes = new Uint8Array(xlsxBuffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 1) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    const base64 = btoa(binary);
-
-    if (typeof window.tahsilatApi?.saveBase64File === "function") {
-      await window.tahsilatApi.saveBase64File({
-        base64,
-        fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`,
-        title: "Aylık raporu Excel olarak kaydet",
-        filters: [{ name: "Excel çalışma kitabı", extensions: ["xlsx"] }],
-      });
-      return;
-    }
-
-    const blob = new Blob([xlsxBuffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `aylik-finansal-rapor-${localDateKey(new Date())}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    return;
-  }
-
-  const rows = [
-    ["Ay", "Ay Tahsilatı", "Öğrenci", "Tür", "Taksit", "Ödenen", "Kalan", "Durum"],
-  ];
-  months.forEach((m) => {
-    (m.filteredItems || m.items).forEach((r) => {
-      rows.push([
-        m.label,
-        m.collected,
-        r.studentName,
-        r.typeLabel,
-        r.amount,
-        r.paid,
-        r.remaining,
-        r.statusText,
-      ]);
-    });
-  });
-
-  const csv = rows
-    .map((row) =>
-      row
-        .map((cell) => {
-          let value = String(cell ?? "");
-          if (typeof cell === "string" && /^[\s]*[=+@-]/.test(value)) value = "'" + value;
-          return `"${value.replaceAll('"', '""')}"`;
-        })
-        .join(";")
-    )
-    .join("\n");
-
-  await window.tahsilatApi?.saveFile?.({
-    content: `\ufeff${csv}`,
-    fileName: `aylik-finansal-rapor-${localDateKey(new Date())}.csv`,
-    title: "Aylık raporu kaydet",
-    filters: [{ name: "Excel CSV", extensions: ["csv"] }],
-  });
-}
 
 function getMondayKey(dateInput) {
   const date = parseLocalDate(dateInput) || new Date();
@@ -3812,12 +3705,14 @@ function bindEvents() {
   els.paymentForm?.addEventListener("submit", runAction(savePayment, { write: true }));
   els.bulkPaymentForm?.addEventListener("submit", runAction(saveBulkPayment, { write: true }));
   els.deleteStudentBtn?.addEventListener("click", runAction(deleteStudent, { write: true }));
+
   document.body.addEventListener("click", (event) => {
     const rateBtn = event.target.closest("button[data-pg-report-action='edit-rate']");
     if (rateBtn) {
       editMonthUsdRate(Number(rateBtn.dataset.monthKey), rateBtn.dataset.monthLabel || "");
     }
   });
+
   els.searchInput?.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderStudents();
