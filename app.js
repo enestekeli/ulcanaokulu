@@ -2756,7 +2756,7 @@ function buildMonthRateMeta(monthKey, monthLabel, usdRates, currentUsdRate, rema
   return { monthUsdRate, rateDelta, rateInfoText, rateBadgeClass };
 }
 
-ffunction renderPlaygroupMonthlyReport() {
+function renderPlaygroupMonthlyReport() {
   const summaryEl = document.querySelector("#pgReportSummary");
   const blocksEl = document.querySelector("#pgMonthlyReportBlocks");
   if (!summaryEl || !blocksEl) return;
