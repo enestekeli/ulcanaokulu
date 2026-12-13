@@ -3,6 +3,7 @@
 
   const MAX_EXCEL_SIZE = 20 * 1024 * 1024;
   const FX_CACHE_STORAGE_KEY = "ulc_fx_usd_try_cache_v1";
+  const FAILED_TTL_MS = 6 * 60 * 60 * 1000;
 
   function loadFxCache() {
     try {
@@ -21,22 +22,37 @@
     }
   }
 
+  function formatYmd(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
   function resolveLookupDate(year, monthIndex) {
     const now = new Date();
-    const targetYear = Number(year) || now.getFullYear();
-    const targetMonth = Number.isFinite(Number(monthIndex)) ? Number(monthIndex) : now.getMonth();
+    const todayStr = formatYmd(now);
+    const targetYear = Number(year);
+    const targetMonth = Number(monthIndex);
+
+    if (!Number.isFinite(targetYear) || !Number.isFinite(targetMonth)) {
+      return { lookupDate: todayStr, isFuture: false, isCurrentMonth: true };
+    }
 
     const isCurrentMonth = targetYear === now.getFullYear() && targetMonth === now.getMonth();
     if (isCurrentMonth) {
-      return now.toISOString().slice(0, 10);
+      return { lookupDate: todayStr, isFuture: false, isCurrentMonth: true };
     }
 
-    // Geçmiş/gelecek ay için ilgili ayın son gününü bulur (0-tabanlı ay)
+    // Ayın son günü (0-tabanlı ay)
     const lastDay = new Date(targetYear, targetMonth + 1, 0);
-    const y = lastDay.getFullYear();
-    const m = String(lastDay.getMonth() + 1).padStart(2, "0");
-    const d = String(lastDay.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+    const candidateStr = formatYmd(lastDay);
+
+    if (candidateStr > todayStr) {
+      return { lookupDate: todayStr, isFuture: true, isCurrentMonth: false };
+    }
+
+    return { lookupDate: candidateStr, isFuture: false, isCurrentMonth: false };
   }
 
   async function fetchUsdTryRateFromWeb({ year, monthIndex } = {}) {
@@ -46,35 +62,53 @@
 
     const monthKey = `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}`;
     const cache = loadFxCache();
-    const now = new Date();
-    const isCurrentMonth = targetYear === now.getFullYear() && targetMonth === now.getMonth();
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = formatYmd(new Date());
+    const { lookupDate, isFuture, isCurrentMonth } = resolveLookupDate(targetYear, targetMonth);
 
-    // Geçmiş aylar için önbellekteki kur sabit kalır; cari ay için aynı gün önbelleğini kullan
+    // Gelecek aylar için dış API'ye istek atma
+    if (isFuture) {
+      return Number(cache[monthKey]?.rate) > 0 ? Number(cache[monthKey].rate) : null;
+    }
+
+    // Geçmiş aylar için önbellekteki kur sabit kalır
     if (!isCurrentMonth && Number(cache[monthKey]?.rate) > 0) {
       return Number(cache[monthKey].rate);
     }
+
+    // Cari ay için aynı gün içinde çekilmişse tekrar istek atma
     if (isCurrentMonth && cache[monthKey]?.fetchedDay === todayKey && Number(cache[monthKey]?.rate) > 0) {
       return Number(cache[monthKey].rate);
     }
 
-    const lookupDate = resolveLookupDate(targetYear, targetMonth);
-    const endpoints = [
-      `https://api.frankfurter.app/${lookupDate}?from=USD&to=TRY`,
-      `https://api.frankfurter.dev/v1/${lookupDate}?base=USD&symbols=TRY`,
+    // Son başarısız deneme TTL içindeyse tekrar istek atma
+    const failedAt = Number(cache[monthKey]?.failedAt || 0);
+    if (failedAt > 0 && Date.now() - failedAt < FAILED_TTL_MS) {
+      return Number(cache[monthKey]?.rate) > 0 ? Number(cache[monthKey].rate) : null;
+    }
+
+    const sources = [
+      {
+        url: `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${lookupDate}/v1/currencies/usd.min.json`,
+        extract: (data) => Number(data?.usd?.try),
+      },
+      {
+        url: `https://api.frankfurter.dev/v1/${lookupDate}?base=USD&symbols=TRY`,
+        extract: (data) => Number(data?.rates?.TRY),
+      },
     ];
 
-    for (const url of endpoints) {
+    for (const src of sources) {
       try {
-        const response = await fetch(url, { cache: "no-store" });
+        const response = await fetch(src.url, { cache: "no-store" });
         if (!response.ok) continue;
         const data = await response.json();
-        const rate = Number(data?.rates?.TRY);
+        const rate = src.extract(data);
         if (Number.isFinite(rate) && rate > 0) {
           cache[monthKey] = {
             rate,
             date: data?.date || lookupDate,
             fetchedDay: todayKey,
+            failedAt: 0,
           };
           saveFxCache(cache);
           return rate;
@@ -84,6 +118,11 @@
       }
     }
 
+    cache[monthKey] = {
+      ...(cache[monthKey] || {}),
+      failedAt: Date.now(),
+    };
+    saveFxCache(cache);
     return Number(cache[monthKey]?.rate) > 0 ? Number(cache[monthKey].rate) : null;
   }
 
