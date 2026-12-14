@@ -3865,7 +3865,6 @@ async function savePgPayment(event) {
   renderPlaygroup();
   await savePlaygroupReceiptPdf(weekKey, student, { ...entry, lastPaymentAmount: amount });
 }
-
 function playgroupReceiptHtml(weekKey, student, rec) {
   const receiptNo = rec.receiptNo || nextPlaygroupReceiptNo(weekKey);
   const paidDate = rec.paidAt || localDateLabel(new Date());
@@ -3901,8 +3900,8 @@ function playgroupReceiptHtml(weekKey, student, rec) {
         <section class="receipt">
           <div class="top">
             <div>
-              <h1>Oyun Grubu Ödeme Dekontu</h1>
-              <p>Haftalık katılım ve tahsilat kaydı</p>
+              <h1>Tahsilat Makbuzu</h1>
+              <p>Ödeme kaydı</p>
             </div>
             <div class="number">
               <p><strong>${escapeHtml(receiptNo)}</strong></p>
