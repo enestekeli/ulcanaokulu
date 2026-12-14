@@ -3155,7 +3155,6 @@ function renderPlaygroupMonthlyReport() {
 
   blocksEl.innerHTML = stationeryHtml + monthlyHtml;
 }
-
 function monthlyReportHtml(months, filterLabel) {
   const generatedAt = localDateLabel(new Date());
   const usdRates = loadMonthlyUsdRates();
@@ -3248,34 +3247,45 @@ function monthlyReportHtml(months, filterLabel) {
         <title>Aylık Finansal ve Tahsilat Raporu</title>
         <style>
           @page { size: A4; margin: 12mm; }
-          body { margin: 0; color: #0f172a; font-family: Aptos, Arial, sans-serif; }
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+            color-adjust: exact !important;
+          }
+          body {
+            margin: 0;
+            color: #0f172a;
+            font-family: Aptos, Arial, sans-serif;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
           .doc-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 2px solid #1b365d; padding-bottom: 10px; margin-bottom: 14px; }
           .doc-header h1 { margin: 0; font-size: 20px; color: #1b365d; }
           .doc-meta { font-size: 11px; color: #475569; margin-top: 3px; }
           .doc-right { text-align: right; font-size: 11px; color: #475569; }
           .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
-          .kpi { border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px 10px; background: #f8fafc; }
+          .kpi { border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px 10px; background: #f8fafc !important; }
           .kpi span { display: block; font-size: 10px; color: #64748b; text-transform: uppercase; }
           .kpi strong { font-size: 13.5px; color: #0f172a; }
           .kpi.pos strong { color: #15803d; }
           .kpi.due strong { color: #b91c1c; }
           .block { margin-bottom: 18px; border: 1px solid #cbd5e1; page-break-inside: avoid; }
-          .block-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; background: #f1f5f9; border-bottom: 1px solid #cbd5e1; }
+          .block-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 10px; background: #f1f5f9 !important; border-bottom: 1px solid #cbd5e1; }
           .block-head h3 { margin: 0; font-size: 13px; font-weight: 700; color: #1b365d; }
           .head-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-          .collected-pill { font-size: 11px; font-weight: 700; color: #15803d; background: #dcfce7; padding: 3px 8px; border-radius: 4px; }
-          .remaining-pill { font-size: 11px; font-weight: 700; color: #b91c1c; background: #fee2e2; padding: 3px 8px; border-radius: 4px; }
-          .rate-pill { font-size: 11px; font-weight: 700; color: #1e3a8a; background: #dbeafe; padding: 3px 8px; border-radius: 4px; }
+          .collected-pill { font-size: 11px; font-weight: 700; color: #15803d !important; background: #dcfce7 !important; padding: 3px 8px; border-radius: 4px; }
+          .remaining-pill { font-size: 11px; font-weight: 700; color: #b91c1c !important; background: #fee2e2 !important; padding: 3px 8px; border-radius: 4px; }
+          .rate-pill { font-size: 11px; font-weight: 700; color: #1e3a8a !important; background: #dbeafe !important; padding: 3px 8px; border-radius: 4px; }
           table { width: 100%; border-collapse: collapse; font-size: 11px; }
-          th { background: #1b365d; color: #ffffff; font-weight: 600; padding: 6px 8px; text-align: left; border: 1px solid #1b365d; }
+          th { background: #1b365d !important; color: #ffffff !important; font-weight: 600; padding: 6px 8px; text-align: left; border: 1px solid #1b365d; }
           td { padding: 6px 8px; border: 1px solid #cbd5e1; }
-          tbody tr:nth-child(even) td { background: #f8fafc; }
+          tbody tr:nth-child(even) td { background: #f8fafc !important; }
           th.num, td.num { text-align: right; white-space: nowrap; }
           th.center, td.center { text-align: center; white-space: nowrap; width: 84px; }
-          td.status.overdue { background: #f8d7da; color: #842029; font-weight: 700; }
-          td.status.open { background: #fff3cd; color: #664d03; font-weight: 700; }
-          td.status.paid { background: #d1e7dd; color: #0f5132; font-weight: 700; }
-          tfoot td { background: #e2e8f0; font-weight: 700; border: 1px solid #cbd5e1; }
+          td.status.overdue { background: #f8d7da !important; color: #842029 !important; font-weight: 700; }
+          td.status.open { background: #fff3cd !important; color: #664d03 !important; font-weight: 700; }
+          td.status.paid { background: #d1e7dd !important; color: #0f5132 !important; font-weight: 700; }
+          tfoot td { background: #e2e8f0 !important; font-weight: 700; border: 1px solid #cbd5e1; }
           tfoot td.num { text-align: right; }
         </style>
       </head>
@@ -3303,7 +3313,6 @@ function monthlyReportHtml(months, filterLabel) {
     </html>
   `;
 }
-
 async function buildMonthlyReportExcelBuffer(months, filterLabel) {
   if (!window.ExcelJS) return null;
 
