@@ -36,6 +36,17 @@ const DataMapper = (() => {
     return value === "stationery" ? "stationery" : "tuition";
   }
 
+  function resolveRowIsVinov(row) {
+    if (!row) return false;
+    if (typeof row.is_vinov === "boolean") return row.is_vinov;
+    if (typeof row.isVinov === "boolean") return row.isVinov;
+    if (typeof row.vinov === "boolean") return row.vinov;
+    const raw = String(row.is_vinov ?? row.isVinov ?? row.vinov ?? "")
+      .trim()
+      .toLocaleLowerCase("tr-TR");
+    return raw === "true" || raw === "1" || raw === "evet";
+  }
+
   // Odemeyi kaydeden personelin ekran etiketi (yalnizca ofis gorur).
   //   admin rolu her zaman:           "kurum"
   //   full_name e-posta ise @ oncesi: "personel@okul.com" -> "personel"
@@ -124,19 +135,24 @@ const DataMapper = (() => {
 
     const appStudents = students
       .filter((row) => !row.archived_at)
-      .map((row) => ({
-        id: row.id,
-        name: row.name || "",
-        version: row.version == null ? null : String(row.version),
-        motherName: row.mother_name || "",
-        motherPhone: row.mother_phone || "",
-        fatherName: row.father_name || "",
-        fatherPhone: row.father_phone || "",
-        totalFee: Number(row.total_fee || 0),
-        stationeryFee: Number(row.stationery_fee || 0),
-        startMonth: Number(row.start_month || 0),
-        installments: sortInstallments(byStudent.get(row.id) || []),
-      }));
+      .map((row) => {
+        const isVinov = resolveRowIsVinov(row);
+        return {
+          id: row.id,
+          name: row.name || "",
+          version: row.version == null ? null : String(row.version),
+          motherName: row.mother_name || "",
+          motherPhone: row.mother_phone || "",
+          fatherName: row.father_name || "",
+          fatherPhone: row.father_phone || "",
+          totalFee: Number(row.total_fee || 0),
+          stationeryFee: Number(row.stationery_fee || 0),
+          startMonth: Number(row.start_month || 0),
+          isVinov,
+          vinov: isVinov,
+          installments: sortInstallments(byStudent.get(row.id) || []),
+        };
+      });
 
     const nameById = new Map(students.map((row) => [row.id, row.name || ""]));
 
@@ -188,6 +204,7 @@ const DataMapper = (() => {
   // -------------------------------------------------------------- app -> DB
 
   function toStudentRow(student) {
+    const isVinov = Boolean(student.isVinov ?? student.vinov ?? student.is_vinov);
     return {
       id: student.id,
       name: String(student.name || "").trim(),
@@ -198,6 +215,7 @@ const DataMapper = (() => {
       total_fee: Number(student.totalFee || 0),
       stationery_fee: Number(student.stationeryFee || 0),
       start_month: Number(student.startMonth || 0),
+      is_vinov: isVinov,
     };
   }
 
