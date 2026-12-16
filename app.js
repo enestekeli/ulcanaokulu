@@ -3269,7 +3269,6 @@ function renderVendorDebts() {
     })
     .join("");
 }
-
 // ============================================================================
 // OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
 // ============================================================================
@@ -3286,6 +3285,47 @@ const playgroupState = {
 const pgUiState = {
   reportFilter: "all",
 };
+
+function generatePgUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function isValidUuid(val) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(val || ""));
+}
+
+function getSupabaseClientForPlaygroup() {
+  if (store?.supabase) return store.supabase;
+  const cfg = window.SUPABASE_CONFIG;
+  if (window.supabase?.createClient && cfg?.url && cfg?.anonKey) {
+    return window.supabase.createClient(cfg.url, cfg.anonKey);
+  }
+  return null;
+}
+
+function getPlaygroupTargetSchoolId() {
+  if (isAdmin() && state.selectedSchool && state.selectedSchool !== "all") {
+    return Number(state.selectedSchool);
+  }
+  const firstStudentSchool = (state.students || []).find((s) => s.schoolId != null)?.schoolId;
+  return firstStudentSchool != null ? Number(firstStudentSchool) : 1;
+}
+
+function getVisiblePlaygroupStudents() {
+  const list = playgroupState.students || [];
+  if (!isAdmin() || !state.selectedSchool || state.selectedSchool === "all") {
+    return list;
+  }
+  const targetId = Number(state.selectedSchool);
+  return list.filter((s) => Number(s.schoolId ?? targetId) === targetId);
+}
 
 function computeRowRemaining(item) {
   const amount = Number(item?.amount || 0);
@@ -4368,13 +4408,163 @@ function loadPlaygroupData() {
 }
 
 function savePlaygroupData() {
-  localStorage.setItem(
-    PLAYGROUP_STORAGE_KEY,
-    JSON.stringify({
-      students: playgroupState.students,
-      weeks: playgroupState.weeks,
-    })
+  try {
+    localStorage.setItem(
+      PLAYGROUP_STORAGE_KEY,
+      JSON.stringify({
+        students: playgroupState.students,
+        weeks: playgroupState.weeks,
+      })
+    );
+  } catch {
+    // Depolama hatası yoksayılır
+  }
+}
+
+async function syncPlaygroupFromSupabase({ migrateLocalIfEmpty = true } = {}) {
+  const sb = getSupabaseClientForPlaygroup();
+  if (!sb || store?.kind !== "supabase") {
+    loadPlaygroupData();
+    return;
+  }
+
+  const [{ data: stuRows, error: stuErr }, { data: weekRows, error: weekErr }] = await Promise.all([
+    sb.from("playgroup_students").select("*").order("created_at", { ascending: false }),
+    sb.from("playgroup_weeks").select("*"),
+  ]);
+
+  if (stuErr || weekErr) {
+    loadPlaygroupData();
+    return;
+  }
+
+  if (migrateLocalIfEmpty && (!stuRows || stuRows.length === 0)) {
+    loadPlaygroupData();
+    if (playgroupState.students.length > 0) {
+      await pushLocalPlaygroupToSupabase(sb);
+      return syncPlaygroupFromSupabase({ migrateLocalIfEmpty: false });
+    }
+  }
+
+  playgroupState.students = (stuRows || []).map((row) => ({
+    id: row.id,
+    schoolId: row.school_id == null ? null : Number(row.school_id),
+    name: row.name || "",
+    parentInfo: row.parent_info || "",
+    weeklyFee: Number(row.weekly_fee || 0),
+  }));
+
+  const weeksMap = {};
+  (weekRows || []).forEach((row) => {
+    const wk = String(row.week_key || "").slice(0, 10);
+    if (!wk || !row.student_id) return;
+    if (!weeksMap[wk]) weeksMap[wk] = {};
+    weeksMap[wk][row.student_id] = {
+      id: row.id,
+      schoolId: row.school_id == null ? null : Number(row.school_id),
+      attended: Boolean(row.attended),
+      fee: Number(row.fee || 0),
+      paid: Number(row.paid || 0),
+      method: row.method || "",
+      note: row.note || "",
+      paidAt: row.paid_at || "",
+      receiptNo: row.receipt_no || "",
+    };
+  });
+  playgroupState.weeks = weeksMap;
+  savePlaygroupData();
+}
+
+async function pushLocalPlaygroupToSupabase(sb) {
+  const defaultSchoolId = getPlaygroupTargetSchoolId();
+  const idMap = new Map();
+
+  if (playgroupState.students.length) {
+    const payload = playgroupState.students.map((s) => {
+      const validId = isValidUuid(s.id) ? s.id : generatePgUuid();
+      idMap.set(s.id, validId);
+      return {
+        id: validId,
+        school_id: Number(s.schoolId ?? defaultSchoolId),
+        name: s.name,
+        parent_info: s.parentInfo || "",
+        weekly_fee: Number(s.weeklyFee || 0),
+      };
+    });
+    await sb.from("playgroup_students").upsert(payload, { onConflict: "id" });
+  }
+
+  const weekRows = [];
+  Object.entries(playgroupState.weeks || {}).forEach(([wk, map]) => {
+    Object.entries(map || {}).forEach(([studentId, rec]) => {
+      const mappedStudentId = idMap.get(studentId) || (isValidUuid(studentId) ? studentId : null);
+      if (!mappedStudentId) return;
+      weekRows.push({
+        school_id: Number(rec.schoolId ?? defaultSchoolId),
+        student_id: mappedStudentId,
+        week_key: wk,
+        attended: Boolean(rec.attended),
+        fee: Number(rec.fee || 0),
+        paid: Number(rec.paid || 0),
+        method: rec.method || "",
+        note: rec.note || "",
+        paid_at: rec.paidAt || "",
+        receipt_no: rec.receiptNo || "",
+      });
+    });
+  });
+  if (weekRows.length) {
+    await sb.from("playgroup_weeks").upsert(weekRows, { onConflict: "student_id,week_key" });
+  }
+}
+
+async function upsertPlaygroupStudentDb(studentObj) {
+  savePlaygroupData();
+  const sb = getSupabaseClientForPlaygroup();
+  if (!sb || store?.kind !== "supabase") return;
+  const { error } = await sb.from("playgroup_students").upsert(
+    {
+      id: studentObj.id,
+      school_id: Number(studentObj.schoolId ?? getPlaygroupTargetSchoolId()),
+      name: studentObj.name,
+      parent_info: studentObj.parentInfo || "",
+      weekly_fee: Number(studentObj.weeklyFee || 0),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" }
   );
+  if (error) throw new Error(error.message);
+}
+
+async function deletePlaygroupStudentDb(studentId) {
+  savePlaygroupData();
+  const sb = getSupabaseClientForPlaygroup();
+  if (!sb || store?.kind !== "supabase") return;
+  const { error } = await sb.from("playgroup_students").delete().eq("id", studentId);
+  if (error) throw new Error(error.message);
+}
+
+async function upsertPlaygroupWeekDb(weekKey, studentId, entry) {
+  savePlaygroupData();
+  const sb = getSupabaseClientForPlaygroup();
+  if (!sb || store?.kind !== "supabase") return;
+  const { error } = await sb.from("playgroup_weeks").upsert(
+    {
+      school_id: Number(entry.schoolId ?? getPlaygroupTargetSchoolId()),
+      student_id: studentId,
+      week_key: weekKey,
+      attended: Boolean(entry.attended),
+      fee: Number(entry.fee || 0),
+      paid: Number(entry.paid || 0),
+      method: entry.method || "",
+      note: entry.note || "",
+      paid_at: entry.paidAt || "",
+      receipt_no: entry.receiptNo || "",
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "student_id,week_key" }
+  );
+  if (error) throw new Error(error.message);
 }
 
 function getWeekRecord(weekKey, studentId, student) {
@@ -4382,6 +4572,7 @@ function getWeekRecord(weekKey, studentId, student) {
   const existing = weekMap[studentId];
   if (existing) return existing;
   return {
+    schoolId: student?.schoolId ?? getPlaygroupTargetSchoolId(),
     attended: false,
     paid: 0,
     fee: Number(student?.weeklyFee || 0),
@@ -4396,6 +4587,7 @@ function ensureWeekEntry(weekKey, studentId, student) {
   if (!playgroupState.weeks[weekKey]) playgroupState.weeks[weekKey] = {};
   if (!playgroupState.weeks[weekKey][studentId]) {
     playgroupState.weeks[weekKey][studentId] = {
+      schoolId: student?.schoolId ?? getPlaygroupTargetSchoolId(),
       attended: false,
       paid: 0,
       fee: Number(student?.weeklyFee || 0),
@@ -4461,25 +4653,40 @@ async function savePgStudent(event) {
     return;
   }
 
-  loadPlaygroupData();
+  let targetStudent;
   if (id) {
     const existing = playgroupState.students.find((s) => s.id === id);
     if (existing) {
       existing.name = name;
       existing.parentInfo = parentInfo;
       existing.weeklyFee = weeklyFee;
+      targetStudent = existing;
     }
-  } else {
-    playgroupState.students.unshift({
-      id: uid("pg"),
+  }
+  if (!targetStudent) {
+    targetStudent = {
+      id: generatePgUuid(),
+      schoolId: getPlaygroupTargetSchoolId(),
       name,
       parentInfo,
       weeklyFee,
-    });
+    };
+    playgroupState.students.unshift(targetStudent);
   }
 
-  savePlaygroupData();
+  try {
+    await upsertPlaygroupStudentDb(targetStudent);
+  } catch (error) {
+    await window.tahsilatApi?.notify?.({
+      type: "error",
+      title: "Kaydedilemedi",
+      message: error.message || "Oyun grubu öğrencisi veritabanına yazılamadı.",
+    });
+    return;
+  }
+
   document.querySelector("#pgStudentModal")?.close();
+  renderMetrics();
   renderPlaygroup();
 }
 
@@ -4497,25 +4704,46 @@ async function deletePgStudent() {
   });
   if (!approved) return;
 
-  loadPlaygroupData();
   playgroupState.students = playgroupState.students.filter((s) => s.id !== id);
   Object.keys(playgroupState.weeks || {}).forEach((wk) => {
     if (playgroupState.weeks[wk]?.[id]) delete playgroupState.weeks[wk][id];
   });
 
-  savePlaygroupData();
+  try {
+    await deletePlaygroupStudentDb(id);
+  } catch (error) {
+    await window.tahsilatApi?.notify?.({
+      type: "error",
+      title: "Silinemedi",
+      message: error.message || "Oyun grubu öğrencisi silinemedi.",
+    });
+    return;
+  }
+
   document.querySelector("#pgStudentModal")?.close();
+  renderMetrics();
   renderPlaygroup();
 }
 
-function togglePlaygroupAttendance(weekKey, studentId, student) {
-  loadPlaygroupData();
+async function togglePlaygroupAttendance(weekKey, studentId, student) {
   const entry = ensureWeekEntry(weekKey, studentId, student);
   entry.attended = !entry.attended;
   if (!Number.isFinite(Number(entry.fee)) || Number(entry.fee) <= 0) {
     entry.fee = Number(student.weeklyFee || 0);
   }
-  savePlaygroupData();
+
+  try {
+    await upsertPlaygroupWeekDb(weekKey, studentId, entry);
+  } catch (error) {
+    entry.attended = !entry.attended;
+    await window.tahsilatApi?.notify?.({
+      type: "error",
+      title: "Güncellenemedi",
+      message: error.message || "Katılım durumu kaydedilemedi.",
+    });
+    return;
+  }
+
   renderPlaygroup();
 }
 
@@ -4524,7 +4752,6 @@ function openPgPaymentModal(weekKey, student) {
   const form = document.querySelector("#pgPaymentForm");
   if (!modal || !form || !student) return;
 
-  loadPlaygroupData();
   const rec = getWeekRecord(weekKey, student.id, student);
   const fee = Number(rec.fee ?? student.weeklyFee ?? 0);
   const alreadyPaid = Number(rec.paid || 0);
@@ -4570,11 +4797,12 @@ async function savePgPayment(event) {
     return;
   }
 
-  loadPlaygroupData();
   const student = playgroupState.students.find((s) => s.id === studentId);
   if (!student) return;
 
   const entry = ensureWeekEntry(weekKey, student.id, student);
+  const prevSnapshot = { ...entry };
+
   entry.attended = true;
   if (!Number.isFinite(Number(entry.fee)) || Number(entry.fee) <= 0) {
     entry.fee = Number(student.weeklyFee || 0);
@@ -4585,7 +4813,18 @@ async function savePgPayment(event) {
   entry.paidAt = localDateLabel(new Date());
   if (!entry.receiptNo) entry.receiptNo = nextPlaygroupReceiptNo(weekKey);
 
-  savePlaygroupData();
+  try {
+    await upsertPlaygroupWeekDb(weekKey, student.id, entry);
+  } catch (error) {
+    Object.assign(entry, prevSnapshot);
+    await window.tahsilatApi?.notify?.({
+      type: "error",
+      title: "Ödeme kaydedilemedi",
+      message: error.message || "Oyun grubu ödemesi veritabanına yazılamadı.",
+    });
+    return;
+  }
+
   document.querySelector("#pgPaymentModal")?.close();
   renderPlaygroup();
   await savePlaygroupReceiptPdf(weekKey, student, { ...entry, lastPaymentAmount: amount });
@@ -4651,7 +4890,6 @@ function playgroupReceiptHtml(weekKey, student, rec) {
 }
 
 async function savePlaygroupReceiptPdf(weekKey, student, recOverride = null) {
-  loadPlaygroupData();
   const rec = recOverride || getWeekRecord(weekKey, student.id, student);
   const baseName = fileSafeName(`${student.name}-oyun-grubu-${weekKey}`).toLocaleLowerCase("tr-TR");
   const html = playgroupReceiptHtml(weekKey, student, rec);
@@ -4676,12 +4914,12 @@ function renderPlaygroup() {
   const pgRowsEl = document.querySelector("#pgRows");
   const pgSummaryEl = document.querySelector("#pgWeekSummary");
   const pgDateEl = document.querySelector("#pgWeekDate");
-  if (!pgRowsEl || !pgSummaryEl) return;
+  const visiblePgStudents = getVisiblePlaygroupStudents();
 
-  loadPlaygroupData();
   if (els.navPlaygroupCount) {
-    els.navPlaygroupCount.textContent = playgroupState.students.length || "";
+    els.navPlaygroupCount.textContent = visiblePgStudents.length || "";
   }
+  if (!pgRowsEl || !pgSummaryEl) return;
 
   const weekKey = getMondayKey(playgroupState.selectedDate);
   if (pgDateEl && pgDateEl.value !== playgroupState.selectedDate) {
@@ -4692,7 +4930,7 @@ function renderPlaygroup() {
   let paidCount = 0;
   let weekCollected = 0;
 
-  playgroupState.students.forEach((student) => {
+  visiblePgStudents.forEach((student) => {
     const rec = getWeekRecord(weekKey, student.id, student);
     if (rec.attended) attendedCount += 1;
     if (Number(rec.paid || 0) > 0) paidCount += 1;
@@ -4701,12 +4939,12 @@ function renderPlaygroup() {
 
   pgSummaryEl.innerHTML = `
     <div class="stat-card"><span>Hafta</span><strong>${escapeHtml(getWeekRangeLabel(weekKey))}</strong></div>
-    <div class="stat-card"><span>Gelen öğrenci</span><strong>${attendedCount} / ${playgroupState.students.length}</strong></div>
+    <div class="stat-card"><span>Gelen öğrenci</span><strong>${attendedCount} / ${visiblePgStudents.length}</strong></div>
     <div class="stat-card"><span>Ödeme alınan</span><strong>${paidCount}</strong></div>
     <div class="stat-card"><span>Haftalık tahsilat</span><strong>${currency(weekCollected)}</strong></div>
   `;
 
-  if (!playgroupState.students.length) {
+  if (!visiblePgStudents.length) {
     pgRowsEl.innerHTML = `
       <tr>
         <td colspan="7">
@@ -4719,7 +4957,7 @@ function renderPlaygroup() {
     return;
   }
 
-  pgRowsEl.innerHTML = playgroupState.students
+  pgRowsEl.innerHTML = visiblePgStudents
     .map((student) => {
       const rec = getWeekRecord(weekKey, student.id, student);
       const fee = Number(rec.fee ?? student.weeklyFee ?? 0);
@@ -4760,7 +4998,6 @@ function renderPlaygroup() {
     })
     .join("");
 }
-
 function bindEvents() {
   document.querySelector("#openStudentModal")?.addEventListener("click", () => openStudentModal());
   document.querySelector("#openBulkPaymentModal")?.addEventListener("click", openBulkPaymentModal);
