@@ -54,6 +54,35 @@ const DataStore = (() => {
     };
   }
 
+  function mapVendorDebtFromDb(row) {
+    return {
+      id: row.id,
+      schoolId: row.school_id == null ? null : Number(row.school_id),
+      vendorName: row.vendor_name || "",
+      description: row.description || "",
+      dueDate: row.due_date ? String(row.due_date).slice(0, 10) : "",
+      amount: Number(row.amount || 0),
+      paidAmount: Number(row.paid_amount || 0),
+      note: row.note || "",
+      createdAt: row.created_at ? String(row.created_at).slice(0, 10) : "",
+    };
+  }
+
+  function mapVendorDebtToDb(item, fallbackSchoolId = null) {
+    const schoolId = item?.schoolId ?? item?.school_id ?? fallbackSchoolId;
+    return {
+      id: item.id,
+      ...(schoolId != null && Number.isFinite(Number(schoolId)) ? { school_id: Number(schoolId) } : {}),
+      vendor_name: String(item.vendorName || "").trim(),
+      description: String(item.description || "").trim(),
+      due_date: item.dueDate ? String(item.dueDate).slice(0, 10) : null,
+      amount: Number(item.amount || 0),
+      paid_amount: Number(item.paidAmount || 0),
+      note: String(item.note || "").trim(),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
   // Yerel depo: uygulamanin bugunku davranisi, tek kapiya toplanmis hali.
   function createLocalStore({ core, onPersist } = {}) {
     const api = core || (typeof window !== "undefined" ? window.AppCore : null);
@@ -87,7 +116,7 @@ const DataStore = (() => {
     }
 
     function state(extra) {
-      return { students, receipts, dayClosures: [], ...extra };
+      return { students, receipts, dayClosures: [], schools: [], ...extra };
     }
 
     function findStudent(id) {
@@ -254,7 +283,7 @@ const DataStore = (() => {
       },
     });
 
-    let cached = { students: [], receipts: [], dayClosures: [] };
+    let cached = { students: [], receipts: [], dayClosures: [], schools: [] };
     let profiles = [];
     let revision = null;
     let generation = 0;
@@ -275,14 +304,20 @@ const DataStore = (() => {
     function clearCache() {
       generation += 1;
       revision = null;
-      cached = { students: [], receipts: [], dayClosures: [] };
+      cached = { students: [], receipts: [], dayClosures: [], schools: [] };
       profiles = [];
       pendingRequests.clear();
       activeRequests.forEach(controller => controller.abort());
     }
 
     function state(extra) {
-      return { students: cached.students, receipts: cached.receipts, dayClosures: cached.dayClosures || [], ...extra };
+      return {
+        students: cached.students,
+        receipts: cached.receipts,
+        dayClosures: cached.dayClosures || [],
+        schools: cached.schools || [],
+        ...extra,
+      };
     }
 
     function snapshot() {
@@ -352,6 +387,17 @@ const DataStore = (() => {
       }
     }
 
+    async function loadSchools() {
+      if (typeof client.from !== "function") return cached.schools || [];
+      try {
+        const { data, error } = await client.from("schools").select("id, name").order("id", { ascending: true });
+        if (error || !Array.isArray(data)) return cached.schools || [];
+        return data;
+      } catch {
+        return cached.schools || [];
+      }
+    }
+
     async function loadRows({ force = false } = {}) {
       const expected = generation;
       const gate = await rpc("sync_state", { p_revision: force ? null : revision });
@@ -363,14 +409,18 @@ const DataStore = (() => {
         throw error;
       }
       if (gate.rows) {
-        const nextProfiles = gate.role === "admin" ? await loadProfiles() : [];
+        const [nextProfiles, nextSchools] = await Promise.all([
+          gate.role === "admin" ? loadProfiles() : Promise.resolve([]),
+          loadSchools(),
+        ]);
         if (expected !== generation) throw new Error("Oturum kapandı.");
         profiles = nextProfiles;
-        const mapped = db.fromDatabase({ ...gate.rows, profiles }, api);
+        const mapped = db.fromDatabase({ ...gate.rows, profiles, schools: nextSchools }, api);
         cached = {
           ...mapped,
           students: (mapped.students || []).map(normalizeStudentVinov),
           dayClosures: gate.rows.dayClosures || [],
+          schools: nextSchools,
         };
         revision = gate.revision;
       }
@@ -386,7 +436,18 @@ const DataStore = (() => {
         if (stopped || timer) return;
         timer = setTimeout(() => { timer = null; callback(); }, 150);
       };
-      const tables = ["students", "installments", "payments", "payment_lines", "day_closures", "app_control", "profiles"];
+      const tables = [
+        "students",
+        "installments",
+        "payments",
+        "payment_lines",
+        "day_closures",
+        "app_control",
+        "profiles",
+        "vendor_debts",
+        "playgroup_students",
+        "playgroup_weeks",
+      ];
       let channel = client.channel(`ulc-live-sync-${Date.now()}`);
       tables.forEach((table) => {
         channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, schedule);
@@ -555,6 +616,120 @@ const DataStore = (() => {
           if (!receipt) throw new Error("Ödeme kaydedildi, makbuz henüz alınamadı. Tekrar deneyin.");
           pendingRequests.delete(key);
           return state({ receipt });
+        });
+      },
+
+      async listVendorDebts() {
+        return exclusive(async () => {
+          const { data, error } = await client
+            .from("vendor_debts")
+            .select("*")
+            .order("created_at", { ascending: false });
+          throwDb(error, "Cari borçlar yüklenemedi");
+          return (data || []).map(mapVendorDebtFromDb);
+        });
+      },
+
+      async upsertVendorDebt(item, fallbackSchoolId = null) {
+        return exclusive(async () => {
+          const payload = mapVendorDebtToDb(item, fallbackSchoolId);
+          const { data, error } = await client
+            .from("vendor_debts")
+            .upsert(payload, { onConflict: "id" })
+            .select("*")
+            .single();
+          throwDb(error, "Cari borç kaydedilemedi");
+          return mapVendorDebtFromDb(data);
+        });
+      },
+
+      async deleteVendorDebt(id) {
+        return exclusive(async () => {
+          const { error } = await client
+            .from("vendor_debts")
+            .delete()
+            .eq("id", id);
+          throwDb(error, "Cari borç silinemedi");
+        });
+      },
+
+      async listPlaygroup() {
+        return exclusive(async () => {
+          const [{ data: stuRows, error: stuErr }, { data: weekRows, error: weekErr }] = await Promise.all([
+            client.from("playgroup_students").select("*").order("created_at", { ascending: false }),
+            client.from("playgroup_weeks").select("*"),
+          ]);
+          throwDb(stuErr || weekErr, "Oyun grubu verileri yüklenemedi");
+          return {
+            students: (stuRows || []).map((row) => ({
+              id: row.id,
+              schoolId: row.school_id == null ? null : Number(row.school_id),
+              name: row.name || "",
+              parentInfo: row.parent_info || "",
+              weeklyFee: Number(row.weekly_fee || 0),
+            })),
+            weeks: weekRows || [],
+          };
+        });
+      },
+
+      async upsertPlaygroupStudent(studentObj, fallbackSchoolId = 1) {
+        return exclusive(async () => {
+          const schoolId = studentObj?.schoolId ?? studentObj?.school_id ?? fallbackSchoolId;
+          const payload = {
+            id: studentObj.id,
+            ...(schoolId != null && Number.isFinite(Number(schoolId)) ? { school_id: Number(schoolId) } : {}),
+            name: String(studentObj.name || "").trim(),
+            parent_info: String(studentObj.parentInfo || "").trim(),
+            weekly_fee: Number(studentObj.weeklyFee || 0),
+            updated_at: new Date().toISOString(),
+          };
+          const { data, error } = await client
+            .from("playgroup_students")
+            .upsert(payload, { onConflict: "id" })
+            .select("*")
+            .single();
+          throwDb(error, "Oyun grubu öğrencisi kaydedilemedi");
+          return {
+            id: data.id,
+            schoolId: data.school_id == null ? null : Number(data.school_id),
+            name: data.name || "",
+            parentInfo: data.parent_info || "",
+            weeklyFee: Number(data.weekly_fee || 0),
+          };
+        });
+      },
+
+      async deletePlaygroupStudent(studentId) {
+        return exclusive(async () => {
+          const { error } = await client
+            .from("playgroup_students")
+            .delete()
+            .eq("id", studentId);
+          throwDb(error, "Oyun grubu öğrencisi silinemedi");
+        });
+      },
+
+      async upsertPlaygroupWeek(weekKey, studentId, entry, fallbackSchoolId = 1) {
+        return exclusive(async () => {
+          const schoolId = entry?.schoolId ?? entry?.school_id ?? fallbackSchoolId;
+          const payload = {
+            ...(schoolId != null && Number.isFinite(Number(schoolId)) ? { school_id: Number(schoolId) } : {}),
+            student_id: studentId,
+            week_key: weekKey,
+            attended: Boolean(entry.attended),
+            fee: Number(entry.fee || 0),
+            paid: Number(entry.paid || 0),
+            method: String(entry.method || ""),
+            note: String(entry.note || ""),
+            paid_at: String(entry.paidAt || ""),
+            receipt_no: String(entry.receiptNo || ""),
+            updated_at: new Date().toISOString(),
+          };
+          const { error } = await client
+            .from("playgroup_weeks")
+            .upsert(payload, { onConflict: "student_id,week_key" });
+          throwDb(error, "Oyun grubu haftalık kaydı güncellenemedi");
         });
       },
     };
