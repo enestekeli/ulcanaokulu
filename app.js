@@ -2785,6 +2785,7 @@ async function refreshFromStore({ force = false } = {}) {
     refreshFailures = 0;
     apply(result);
     if (result.changed) {
+      await syncPlaygroupFromSupabase({ migrateLocalIfEmpty: false });
       render();
       if (els.monthsModal?.open) openMonthsModal(els.monthsModal.dataset.studentId);
     }
@@ -2826,6 +2827,7 @@ async function startApp() {
   try {
     apply(await store.load());
     await normalizeData();
+    await syncPlaygroupFromSupabase();
     startSync();
   } catch (error) {
     blockScreen(error.gate || { reason: "offline" });
