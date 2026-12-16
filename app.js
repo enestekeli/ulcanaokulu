@@ -35,6 +35,7 @@ const state = {
   receipts: [],
   dayClosures: [],
   schools: [],
+  schoolId: null,
   selectedSchool: "all",
   activeView: "students",
   search: "",
@@ -44,11 +45,36 @@ const state = {
   businessDate: null,
 };
 
+let initialSchoolAppliedForSession = false;
+
 const currentUser = {
   id: null,
   email: "",
   name: "",
 };
+
+function resolveUserSchoolId(session = null, dataResult = null) {
+  const candidates = [
+    session?.school_id,
+    session?.schoolId,
+    session?.profile?.school_id,
+    session?.profile?.schoolId,
+    session?.user?.user_metadata?.school_id,
+    session?.user?.user_metadata?.schoolId,
+    session?.user?.app_metadata?.school_id,
+    dataResult?.school_id,
+    dataResult?.schoolId,
+    state.schoolId,
+  ];
+
+  for (const val of candidates) {
+    if (val !== undefined && val !== null && String(val).trim() !== "") {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) return String(num);
+    }
+  }
+  return null;
+}
 
 function syncCurrentUserFromSession(session) {
   currentUser.id = session?.user?.id || session?.id || null;
@@ -175,7 +201,6 @@ const els = {
   navVinovCount: document.querySelector("#navVinovCount"),
   navPlaygroupCount: document.querySelector("#navPlaygroupCount"),
   navPgReportCount: document.querySelector("#navPgReportCount"),
-  navVendorDebtCount: document.querySelector("#navVendorDebtCount"),
   adminSchoolFilterWrap: document.querySelector("#adminSchoolFilterWrap"),
   adminSchoolFilter: document.querySelector("#adminSchoolFilter"),
   periodLabel: document.querySelector("#periodLabel"),
@@ -292,6 +317,7 @@ function runAction(action, { write = false } = {}) {
     }
   };
 }
+
 function renderAdminSchoolFilter() {
   const wrap = els.adminSchoolFilterWrap || document.querySelector("#adminSchoolFilterWrap");
   const select = els.adminSchoolFilter || document.querySelector("#adminSchoolFilter");
@@ -329,7 +355,6 @@ function renderAdminSchoolFilter() {
   });
 
   if (select) {
-    const prev = String(state.selectedSchool || select.value || "all");
     const nextHtml = [
       `<option value="all">Tüm okullar</option>`,
       ...[...schoolMap.entries()].map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`),
@@ -340,7 +365,13 @@ function renderAdminSchoolFilter() {
       select.dataset.optionsHash = nextHtml;
     }
 
-    const validValue = prev === "all" || schoolMap.has(Number(prev)) ? prev : "all";
+    if (!initialSchoolAppliedForSession && state.schoolId && schoolMap.has(Number(state.schoolId))) {
+      initialSchoolAppliedForSession = true;
+      state.selectedSchool = String(state.schoolId);
+    }
+
+    const currentPref = String(state.selectedSchool || select.value || "all");
+    const validValue = currentPref === "all" || schoolMap.has(Number(currentPref)) ? currentPref : "all";
     if (select.value !== validValue) {
       select.value = validValue;
     }
@@ -361,6 +392,7 @@ function renderAdminSchoolFilter() {
     }
   }
 }
+
 function applyPermissions() {
   renderAdminSchoolFilter();
   renderDayStatus();
@@ -406,6 +438,13 @@ function apply(result) {
   state.dayClosures = result.dayClosures || [];
   if (Array.isArray(result.schools)) state.schools = result.schools;
   if (result.role) state.role = result.role;
+  const resolvedSchool = resolveUserSchoolId(null, result);
+  if (resolvedSchool) {
+    state.schoolId = resolvedSchool;
+    if (!initialSchoolAppliedForSession) {
+      state.selectedSchool = resolvedSchool;
+    }
+  }
   if (result.businessDate) {
     const previous = state.businessDate;
     state.businessDate = result.businessDate;
@@ -423,8 +462,8 @@ function anyModalOpen() {
     els.paymentModal,
     els.bulkPaymentModal,
     els.monthsModal,
-    document.querySelector("#vendorDebtModal"),
-    document.querySelector("#vendorDebtPayModal"),
+    document.querySelector("#pgStudentModal"),
+    document.querySelector("#pgPaymentModal"),
   ].some((dialog) => dialog?.open);
 }
 
@@ -686,7 +725,6 @@ function render() {
   if (state.activeView === "daily") renderDailyCollections();
   if (state.activeView === "receipts") renderReceipts();
   if (state.activeView === "vinov") renderVinovSection();
-  if (state.activeView === "vendorDebts") renderVendorDebts();
   if (state.activeView === "playgroup") renderPlaygroup();
   if (state.activeView === "pgReport") renderPlaygroupMonthlyReport();
 }
@@ -722,11 +760,8 @@ function renderMetrics() {
     els.navVinovCount.textContent = visibleStudents.filter(isVinovStudent).length || "";
   }
   if (els.navPlaygroupCount) {
-    loadPlaygroupData();
-    els.navPlaygroupCount.textContent = playgroupState.students.length || "";
+    els.navPlaygroupCount.textContent = getVisiblePlaygroupStudents().length || "";
   }
-
-  renderVendorDebts();
 
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
   if (els.collectionBar) els.collectionBar.style.width = `${ratio}%`;
@@ -1429,7 +1464,10 @@ function openStudentModal(student) {
   const schoolSelect = document.querySelector("#studentSchool");
   if (schoolSelect) {
     renderAdminSchoolFilter();
-    const defaultSchool = student?.schoolId ?? student?.school_id ?? (state.selectedSchool !== "all" ? state.selectedSchool : "1");
+    const defaultSchool =
+      student?.schoolId ??
+      student?.school_id ??
+      (state.selectedSchool !== "all" ? state.selectedSchool : state.schoolId || "1");
     schoolSelect.value = String(defaultSchool);
   }
   els.modalTitle.textContent = student ? "Öğrenciyi düzenle" : "Öğrenci ekle";
@@ -2858,7 +2896,9 @@ function clearScreen() {
   state.receipts = [];
   state.dayClosures = [];
   state.schools = [];
+  state.schoolId = null;
   state.selectedSchool = "all";
+  initialSchoolAppliedForSession = false;
   state.openMonths = null;
   state.role = null;
   state.businessDate = null;
@@ -2875,16 +2915,16 @@ function clearScreen() {
     els.paymentModal,
     els.bulkPaymentModal,
     els.monthsModal,
-    document.querySelector("#vendorDebtModal"),
-    document.querySelector("#vendorDebtPayModal"),
+    document.querySelector("#pgStudentModal"),
+    document.querySelector("#pgPaymentModal"),
   ].forEach((dialog) => dialog?.close());
   [
     els.studentForm,
     els.paymentForm,
     els.bulkPaymentForm,
     document.querySelector("#receiptEditForm"),
-    document.querySelector("#vendorDebtForm"),
-    document.querySelector("#vendorDebtPayForm"),
+    document.querySelector("#pgStudentForm"),
+    document.querySelector("#pgPaymentForm"),
   ].forEach((form) => form?.reset());
   receiptEditDraft = null;
   const editSummary = document.querySelector("#receiptEditSummary");
@@ -2951,6 +2991,10 @@ async function openGate() {
   }
 
   state.role = session.role || "personel";
+  state.schoolId = resolveUserSchoolId(session);
+  if (!initialSchoolAppliedForSession && state.schoolId) {
+    state.selectedSchool = String(state.schoolId);
+  }
   syncCurrentUserFromSession(session);
   if (els.gate) els.gate.hidden = true;
   if (els.appShell) els.appShell.hidden = false;
@@ -3013,275 +3057,6 @@ async function deleteReceipt(id) {
 }
 
 // ============================================================================
-// ŞİRKET CARİ BORÇLARI MODÜLÜ
-// ============================================================================
-const VENDOR_DEBTS_STORAGE_KEY = "ulc_vendor_debts_v1";
-
-const vendorDebtState = {
-  items: [],
-  search: "",
-  statusFilter: "all",
-};
-
-function loadVendorDebts() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(VENDOR_DEBTS_STORAGE_KEY) || "null");
-    vendorDebtState.items = Array.isArray(raw) ? raw : [];
-  } catch {
-    vendorDebtState.items = [];
-  }
-  return vendorDebtState.items;
-}
-
-function saveVendorDebts() {
-  try {
-    localStorage.setItem(VENDOR_DEBTS_STORAGE_KEY, JSON.stringify(vendorDebtState.items || []));
-  } catch {
-    // Depolama hatası yoksayılır
-  }
-}
-
-function vendorDebtRemaining(item) {
-  return Math.max(0, Number(item?.amount || 0) - Number(item?.paidAmount || 0));
-}
-
-function openVendorDebtModal(existing = null) {
-  const modal = document.querySelector("#vendorDebtModal");
-  const form = document.querySelector("#vendorDebtForm");
-  if (!modal || !form) return;
-
-  form.reset();
-  document.querySelector("#vendorDebtModalTitle").textContent = existing
-    ? "Cari borcu düzenle"
-    : "Cari borç ekle";
-  document.querySelector("#vendorDebtId").value = existing?.id || "";
-  document.querySelector("#vendorDebtName").value = existing?.vendorName || "";
-  document.querySelector("#vendorDebtDueDate").value = existing?.dueDate || "";
-  document.querySelector("#vendorDebtDesc").value = existing?.description || "";
-  document.querySelector("#vendorDebtAmount").value = existing?.amount
-    ? Number(existing.amount).toLocaleString("tr-TR", { maximumFractionDigits: 2 })
-    : "";
-  document.querySelector("#vendorDebtPaid").value = existing?.paidAmount
-    ? Number(existing.paidAmount).toLocaleString("tr-TR", { maximumFractionDigits: 2 })
-    : "";
-  document.querySelector("#vendorDebtNote").value = existing?.note || "";
-  document.querySelector("#deleteVendorDebtBtn").hidden = !existing;
-
-  modal.showModal();
-  document.querySelector("#vendorDebtName")?.focus();
-}
-
-async function saveVendorDebt(event) {
-  event.preventDefault();
-  const id = document.querySelector("#vendorDebtId").value;
-  const vendorName = document.querySelector("#vendorDebtName").value.trim();
-  const dueDate = document.querySelector("#vendorDebtDueDate").value || "";
-  const description = document.querySelector("#vendorDebtDesc").value.trim();
-  const amount = parseMoney(document.querySelector("#vendorDebtAmount").value);
-  const paidAmount = parseMoney(document.querySelector("#vendorDebtPaid").value || 0);
-  const note = document.querySelector("#vendorDebtNote").value.trim();
-
-  if (!vendorName) return;
-  if (!Number.isFinite(amount) || amount < 0 || !Number.isFinite(paidAmount) || paidAmount < 0) {
-    await window.tahsilatApi?.notify?.({
-      type: "warning",
-      title: "Geçersiz tutar",
-      message: "Borç ve ödenen tutarlar sıfır veya pozitif sayı olmalı.",
-    });
-    return;
-  }
-
-  loadVendorDebts();
-  if (id) {
-    const idx = vendorDebtState.items.findIndex((item) => item.id === id);
-    if (idx >= 0) {
-      vendorDebtState.items[idx] = {
-        ...vendorDebtState.items[idx],
-        vendorName,
-        dueDate,
-        description,
-        amount,
-        paidAmount,
-        note,
-      };
-    }
-  } else {
-    vendorDebtState.items.unshift({
-      id: uid("vd"),
-      vendorName,
-      dueDate,
-      description,
-      amount,
-      paidAmount,
-      note,
-      createdAt: localDateKey(new Date()),
-    });
-  }
-
-  saveVendorDebts();
-  document.querySelector("#vendorDebtModal")?.close();
-  render();
-}
-
-async function deleteVendorDebt() {
-  const id = document.querySelector("#vendorDebtId").value;
-  const item = vendorDebtState.items.find((entry) => entry.id === id);
-  if (!item) return;
-
-  const approved = await window.tahsilatApi?.confirm?.({
-    title: "Cari borcu sil",
-    message: `${item.vendorName} için cari borç kaydı silinsin mi?`,
-    detail: "Bu işlem geri alınamaz.",
-    confirmLabel: "Sil",
-    danger: true,
-  });
-  if (!approved) return;
-
-  loadVendorDebts();
-  vendorDebtState.items = vendorDebtState.items.filter((entry) => entry.id !== id);
-  saveVendorDebts();
-  document.querySelector("#vendorDebtModal")?.close();
-  render();
-}
-
-function openVendorDebtPaymentModal(id) {
-  loadVendorDebts();
-  const item = vendorDebtState.items.find((entry) => entry.id === id);
-  const modal = document.querySelector("#vendorDebtPayModal");
-  const form = document.querySelector("#vendorDebtPayForm");
-  if (!item || !modal || !form) return;
-
-  const remaining = vendorDebtRemaining(item);
-  form.reset();
-  document.querySelector("#vendorDebtPayId").value = item.id;
-  document.querySelector("#vendorDebtPayAmount").value = remaining > 0
-    ? remaining.toLocaleString("tr-TR", { maximumFractionDigits: 2 })
-    : "";
-  document.querySelector("#vendorDebtPayMethod").value = "Havale/EFT";
-  document.querySelector("#vendorDebtPayNote").value = item.note || "";
-  document.querySelector("#vendorDebtPaySummary").innerHTML = `
-    <strong>${escapeHtml(item.vendorName)}</strong>
-    <p>${escapeHtml(item.description || "Cari borç")}</p>
-    <div class="payment-balance-grid">
-      <div><span>Toplam borç</span><strong>${currency(item.amount)}</strong></div>
-      <div><span>Kalan borç</span><strong>${currency(remaining)}</strong></div>
-    </div>
-  `;
-
-  modal.showModal();
-  document.querySelector("#vendorDebtPayAmount")?.focus();
-}
-
-async function saveVendorDebtPayment(event) {
-  event.preventDefault();
-  const id = document.querySelector("#vendorDebtPayId").value;
-  const payAmount = parseMoney(document.querySelector("#vendorDebtPayAmount").value);
-  const method = document.querySelector("#vendorDebtPayMethod").value || "Havale/EFT";
-  const note = document.querySelector("#vendorDebtPayNote").value.trim();
-
-  loadVendorDebts();
-  const item = vendorDebtState.items.find((entry) => entry.id === id);
-  if (!item) return;
-
-  const remaining = vendorDebtRemaining(item);
-  if (!Number.isFinite(payAmount) || payAmount <= 0 || payAmount > remaining) {
-    await window.tahsilatApi?.notify?.({
-      type: "warning",
-      title: "Geçersiz ödeme tutarı",
-      message: `Ödeme tutarı 0'dan büyük ve kalan borçtan (${currency(remaining)}) fazla olmamalı.`,
-    });
-    return;
-  }
-
-  item.paidAmount = Number(item.paidAmount || 0) + payAmount;
-  item.lastPaymentMethod = method;
-  item.lastPaymentDate = localDateKey(new Date());
-  if (note) item.note = note;
-
-  saveVendorDebts();
-  document.querySelector("#vendorDebtPayModal")?.close();
-  render();
-}
-
-function renderVendorDebts() {
-  loadVendorDebts();
-  const openCount = vendorDebtState.items.filter((item) => vendorDebtRemaining(item) > 0).length;
-  const navBadge = els.navVendorDebtCount || document.querySelector("#navVendorDebtCount");
-  if (navBadge) navBadge.textContent = openCount || "";
-
-  const summaryEl = document.querySelector("#vendorDebtSummary");
-  const rowsEl = document.querySelector("#vendorDebtRows");
-  if (!summaryEl || !rowsEl) return;
-
-  const totals = vendorDebtState.items.reduce(
-    (acc, item) => {
-      const rem = vendorDebtRemaining(item);
-      acc.total += Number(item.amount || 0);
-      acc.paid += Number(item.paidAmount || 0);
-      acc.remaining += rem;
-      if (rem > 0) acc.openCount += 1;
-      return acc;
-    },
-    { total: 0, paid: 0, remaining: 0, openCount: 0 }
-  );
-
-  summaryEl.innerHTML = `
-    <div class="stat-card"><span>Açık Cari Kayıt</span><strong>${totals.openCount}</strong></div>
-    <div class="stat-card"><span>Toplam Borç</span><strong>${currency(totals.total)}</strong></div>
-    <div class="stat-card"><span>Ödenen</span><strong class="pos">${currency(totals.paid)}</strong></div>
-    <div class="stat-card"><span>Kalan Borç</span><strong class="due">${currency(totals.remaining)}</strong></div>
-  `;
-
-  const q = String(vendorDebtState.search || "").trim().toLocaleLowerCase("tr-TR");
-  const filtered = vendorDebtState.items.filter((item) => {
-    const rem = vendorDebtRemaining(item);
-    if (vendorDebtState.statusFilter === "open" && rem <= 0) return false;
-    if (vendorDebtState.statusFilter === "paid" && rem > 0) return false;
-    if (!q) return true;
-    const hay = [item.vendorName, item.description, item.note].join(" ").toLocaleLowerCase("tr-TR");
-    return hay.includes(q);
-  });
-
-  if (!filtered.length) {
-    rowsEl.innerHTML = `
-      <tr>
-        <td colspan="8">
-          <div class="empty">
-            <strong>Cari borç kaydı bulunamadı</strong>
-            <p>Şirketlere olan borçları eklemek için “+ Cari borç ekle” butonunu kullanın.</p>
-          </div>
-        </td>
-      </tr>`;
-    return;
-  }
-
-  rowsEl.innerHTML = filtered
-    .map((item) => {
-      const rem = vendorDebtRemaining(item);
-      const isPaid = rem <= 0;
-      const statusText = isPaid ? "Ödendi" : Number(item.paidAmount || 0) > 0 ? "Kısmi" : "Açık";
-      const statusClass = isPaid ? "paid" : "open";
-
-      return `
-        <tr>
-          <td><strong>${escapeHtml(item.vendorName)}</strong></td>
-          <td><span class="muted">${escapeHtml(item.description || item.note || "—")}</span></td>
-          <td><span class="muted">${escapeHtml(item.dueDate ? localDateLabel(item.dueDate) : "—")}</span></td>
-          <td class="num"><span class="money">${currency(item.amount)}</span></td>
-          <td class="num"><span class="money ${item.paidAmount ? "" : "zero"}">${currency(item.paidAmount || 0)}</span></td>
-          <td class="num"><span class="money ${rem ? "due" : "zero"}">${currency(rem)}</span></td>
-          <td><span class="status ${statusClass}">${statusText}</span></td>
-          <td class="actions-cell">
-            <div class="row-actions">
-              <button class="small-button accent" type="button" data-vd-action="pay" data-id="${item.id}" ${isPaid ? "disabled" : ""}>Ödeme yap</button>
-              <button class="small-button" type="button" data-vd-action="edit" data-id="${item.id}">Düzenle</button>
-            </div>
-          </td>
-        </tr>`;
-    })
-    .join("");
-}
-// ============================================================================
 // OYUN GRUBU & AYLIK FİNANSAL RAPOR MODÜLÜ
 // ============================================================================
 const PLAYGROUP_STORAGE_KEY = "ulc_playgroup_v1";
@@ -3314,6 +3089,7 @@ function isValidUuid(val) {
 }
 
 function getSupabaseClientForPlaygroup() {
+  if (store?.client) return store.client;
   if (store?.supabase) return store.supabase;
   const cfg = window.SUPABASE_CONFIG;
   if (window.supabase?.createClient && cfg?.url && cfg?.anonKey) {
@@ -3325,6 +3101,9 @@ function getSupabaseClientForPlaygroup() {
 function getPlaygroupTargetSchoolId() {
   if (isAdmin() && state.selectedSchool && state.selectedSchool !== "all") {
     return Number(state.selectedSchool);
+  }
+  if (state.schoolId != null && Number.isFinite(Number(state.schoolId))) {
+    return Number(state.schoolId);
   }
   const firstStudentSchool = (state.students || []).find((s) => s.schoolId != null)?.schoolId;
   return firstStudentSchool != null ? Number(firstStudentSchool) : 1;
@@ -5010,6 +4789,7 @@ function renderPlaygroup() {
     })
     .join("");
 }
+
 function bindEvents() {
   document.querySelector("#openStudentModal")?.addEventListener("click", () => openStudentModal());
   document.querySelector("#openBulkPaymentModal")?.addEventListener("click", openBulkPaymentModal);
@@ -5047,38 +4827,7 @@ function bindEvents() {
     render();
   });
 
-  document.querySelector("#openVendorDebtModal")?.addEventListener("click", () => openVendorDebtModal());
-  document.querySelector("#closeVendorDebtModal")?.addEventListener("click", () => document.querySelector("#vendorDebtModal")?.close());
-  document.querySelector("#cancelVendorDebtBtn")?.addEventListener("click", () => document.querySelector("#vendorDebtModal")?.close());
-  document.querySelector("#deleteVendorDebtBtn")?.addEventListener("click", deleteVendorDebt);
-  document.querySelector("#vendorDebtForm")?.addEventListener("submit", saveVendorDebt);
-
-  document.querySelector("#closeVendorDebtPayModal")?.addEventListener("click", () => document.querySelector("#vendorDebtPayModal")?.close());
-  document.querySelector("#cancelVendorDebtPayBtn")?.addEventListener("click", () => document.querySelector("#vendorDebtPayModal")?.close());
-  document.querySelector("#vendorDebtPayForm")?.addEventListener("submit", saveVendorDebtPayment);
-
-  document.querySelector("#vendorDebtSearch")?.addEventListener("input", (event) => {
-    vendorDebtState.search = event.target.value;
-    renderVendorDebts();
-  });
-  document.querySelector("#vendorDebtStatusFilter")?.addEventListener("change", (event) => {
-    vendorDebtState.statusFilter = event.target.value;
-    renderVendorDebts();
-  });
-
   document.body.addEventListener("click", (event) => {
-    const vdBtn = event.target.closest("button[data-vd-action]");
-    if (vdBtn) {
-      if (vdBtn.dataset.vdAction === "edit") {
-        const item = vendorDebtState.items.find((entry) => entry.id === vdBtn.dataset.id);
-        if (item) openVendorDebtModal(item);
-      }
-      if (vdBtn.dataset.vdAction === "pay") {
-        openVendorDebtPaymentModal(vdBtn.dataset.id);
-      }
-      return;
-    }
-
     const rateBtn = event.target.closest("button[data-pg-report-action='edit-rate']");
     if (rateBtn) {
       editMonthUsdRate(Number(rateBtn.dataset.monthKey), rateBtn.dataset.monthLabel || "");
@@ -5209,8 +4958,8 @@ function bindEvents() {
     els.paymentModal,
     els.bulkPaymentModal,
     els.monthsModal,
-    document.querySelector("#vendorDebtModal"),
-    document.querySelector("#vendorDebtPayModal"),
+    document.querySelector("#pgStudentModal"),
+    document.querySelector("#pgPaymentModal"),
   ].forEach((dialog) => {
     dialog?.addEventListener("close", () => {
       if (pendingRemoteRefresh) refreshFromStore({ force: true });
