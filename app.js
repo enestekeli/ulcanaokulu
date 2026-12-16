@@ -4652,6 +4652,7 @@ function bindEvents() {
     if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
   });
 }
+
 (function () {
   const TARGET = "kill";
   let buf = "";
