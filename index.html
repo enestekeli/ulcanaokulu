@@ -83,13 +83,6 @@
             </span>
             <em class="nav-count" id="navReceipts"></em>
           </button>
-          <button class="nav-item" type="button" data-view="vendorDebts" id="navVendorDebts">
-            <span class="nav-label">
-              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4" width="13" height="12" rx="2" /><path d="M7 8h6M7 11.5h4" /></svg>
-              Şirket Cari
-            </span>
-            <em class="nav-count" id="navVendorDebtCount"></em>
-          </button>
           <button class="nav-item" type="button" data-view="playgroup" id="navPlaygroup">
             <span class="nav-label">
               <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="7" r="2.5" /><circle cx="13" cy="7" r="2.5" /><path d="M3.5 16c.6-2.2 2-3.3 3.5-3.3s2.9 1.1 3.5 3.3M10 16c.5-1.9 1.7-2.8 3-2.8s2.5.9 3 2.8" /></svg>
@@ -360,53 +353,6 @@
             </div>
           </div>
           <div class="receipts" id="receiptList"></div>
-        </section>
-
-        <section class="panel hidden" id="vendorDebtsView" aria-label="Şirketlere olan cari borçlar">
-          <div class="panel-header">
-            <div>
-              <h2>Şirket Cari Borçları</h2>
-              <p>Tedarikçi ve hizmet şirketlerine olan cari borçlar ve ödemeler.</p>
-            </div>
-            <div class="panel-tools">
-              <label class="search">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <circle cx="7" cy="7" r="4.5" />
-                  <path d="M10.5 10.5L14 14" />
-                </svg>
-                <input id="vendorDebtSearch" type="search" placeholder="Şirket veya açıklama ara" />
-              </label>
-              <label class="field-inline">
-                <span>Durum</span>
-                <select id="vendorDebtStatusFilter" aria-label="Cari borç durumu">
-                  <option value="all">Tümü</option>
-                  <option value="open">Borcu kalan</option>
-                  <option value="paid">Ödendi</option>
-                </select>
-              </label>
-              <button class="primary-button" type="button" id="openVendorDebtModal">+ Cari borç ekle</button>
-            </div>
-          </div>
-
-          <div class="summary-strip" id="vendorDebtSummary"></div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Şirket</th>
-                  <th>Açıklama</th>
-                  <th>Vade</th>
-                  <th class="num">Toplam</th>
-                  <th class="num">Ödenen</th>
-                  <th class="num">Kalan</th>
-                  <th>Durum</th>
-                  <th aria-label="İşlemler"></th>
-                </tr>
-              </thead>
-              <tbody id="vendorDebtRows"></tbody>
-            </table>
-          </div>
         </section>
 
         <section class="panel hidden" id="playgroupView" aria-label="Oyun Grubu">
@@ -699,99 +645,6 @@
         <div class="modal-actions end">
           <button class="ghost-button" type="button" id="cancelReceiptEdit">Vazgeç</button>
           <button class="primary-button" type="submit">Düzeltmeyi kaydet</button>
-        </div>
-      </form>
-    </dialog>
-
-    <dialog id="vendorDebtModal">
-      <form method="dialog" class="modal-card compact" id="vendorDebtForm">
-        <div class="modal-header">
-          <div>
-            <h2 id="vendorDebtModalTitle">Cari borç ekle</h2>
-            <p>Tedarikçi veya hizmet şirketine olan borç kaydı.</p>
-          </div>
-          <button class="icon-button" type="button" id="closeVendorDebtModal" aria-label="Kapat">&times;</button>
-        </div>
-
-        <input type="hidden" id="vendorDebtId" />
-
-        <label>
-          Şirket / Firma Adı
-          <input id="vendorDebtName" required placeholder="Örn: ABC Kırtasiye" autocomplete="off" />
-        </label>
-        <label>
-          Açıklama / Fatura No
-          <input id="vendorDebtDesc" placeholder="Örn: Aralık ayı yemek / kırtasiye faturası" autocomplete="off" />
-        </label>
-        <label>
-          Vade Tarihi
-          <input id="vendorDebtDueDate" type="date" />
-        </label>
-        <label>
-          Toplam Borç
-          <div class="input-affix">
-            <input id="vendorDebtAmount" required type="text" inputmode="decimal" data-money placeholder="0" />
-            <span>₺</span>
-          </div>
-        </label>
-        <label>
-          Ödenen Tutar
-          <div class="input-affix">
-            <input id="vendorDebtPaid" type="text" inputmode="decimal" data-money placeholder="0" />
-            <span>₺</span>
-          </div>
-        </label>
-        <label>
-          Not
-          <input id="vendorDebtNote" placeholder="İsteğe bağlı" autocomplete="off" />
-        </label>
-
-        <div class="modal-actions">
-          <button class="danger-button" type="button" id="deleteVendorDebtBtn" hidden>Kaydı sil</button>
-          <div>
-            <button class="ghost-button" type="button" id="cancelVendorDebtBtn">Vazgeç</button>
-            <button class="primary-button" type="submit">Kaydet</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
-
-    <dialog id="vendorDebtPayModal">
-      <form method="dialog" class="modal-card compact" id="vendorDebtPayForm">
-        <div class="modal-header">
-          <div>
-            <h2>Cari borç ödemesi kaydet</h2>
-            <p>Girilen tutar şirketin kalan cari borcundan düşülür.</p>
-          </div>
-          <button class="icon-button" type="button" id="closeVendorDebtPayModal" aria-label="Kapat">&times;</button>
-        </div>
-
-        <input type="hidden" id="vendorDebtPayId" />
-        <div class="payment-summary" id="vendorDebtPaySummary"></div>
-
-        <label>
-          Ödeme Tutarı
-          <div class="input-affix">
-            <input id="vendorDebtPayAmount" required type="text" inputmode="decimal" data-money />
-            <span>₺</span>
-          </div>
-        </label>
-        <label>
-          Ödeme Yöntemi
-          <select id="vendorDebtPayMethod">
-            <option value="Havale/EFT">Havale/EFT</option>
-            <option value="Nakit">Nakit</option>
-            <option value="Kredi kartı">Kredi kartı</option>
-          </select>
-        </label>
-        <label>
-          Not
-          <input id="vendorDebtPayNote" placeholder="Dekont / açıklama" autocomplete="off" />
-        </label>
-
-        <div class="modal-actions end">
-          <button class="ghost-button" type="button" id="cancelVendorDebtPayBtn">Vazgeç</button>
-          <button class="primary-button" type="submit">Ödemeyi kaydet</button>
         </div>
       </form>
     </dialog>
