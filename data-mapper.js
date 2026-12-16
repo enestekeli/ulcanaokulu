@@ -84,9 +84,19 @@ const DataMapper = (() => {
   //   paymentLines    public.payment_lines satirlari
   //   profiles        public.profiles satirlari (RLS: admin tumunu, personel
   //                   yalnizca kendini gorur; makbuzda "kim aldi" etiketi icin)
-  function fromDatabase({ students = [], installments = [], payments = [], paymentLines = [], profiles = [] } = {}, core) {
+  //   schools         public.schools satirlari (opsiyonel okul adlari)
+  function fromDatabase(
+    { students = [], installments = [], payments = [], paymentLines = [], profiles = [], schools = [] } = {},
+    core
+  ) {
     const api = resolveCore(core);
     const staffByUser = staffLabels(profiles);
+
+    const schoolNameById = new Map(
+      (schools || [])
+        .filter((school) => school && school.id != null)
+        .map((school) => [Number(school.id), school.name || `Okul ${school.id}`])
+    );
 
     // Iptal edilen odemeler ne bakiyeye ne makbuz listesine girer.
     const livePayments = payments.filter((row) => !row.voided_at);
@@ -137,10 +147,18 @@ const DataMapper = (() => {
       .filter((row) => !row.archived_at)
       .map((row) => {
         const isVinov = resolveRowIsVinov(row);
+        const rawSchoolId = row.school_id ?? row.schoolId ?? null;
+        const schoolId = rawSchoolId == null || rawSchoolId === "" ? null : Number(rawSchoolId);
         return {
           id: row.id,
           name: row.name || "",
           version: row.version == null ? null : String(row.version),
+          schoolId: Number.isFinite(schoolId) ? schoolId : null,
+          schoolName:
+            row.school_name ||
+            (Number.isFinite(schoolId)
+              ? schoolNameById.get(schoolId) || `Okul ${schoolId}`
+              : ""),
           motherName: row.mother_name || "",
           motherPhone: row.mother_phone || "",
           fatherName: row.father_name || "",
@@ -205,9 +223,12 @@ const DataMapper = (() => {
 
   function toStudentRow(student) {
     const isVinov = Boolean(student.isVinov ?? student.vinov ?? student.is_vinov);
+    const rawSchoolId = student.schoolId ?? student.school_id ?? null;
+    const schoolId = rawSchoolId == null || rawSchoolId === "" ? null : Number(rawSchoolId);
     return {
       id: student.id,
       name: String(student.name || "").trim(),
+      ...(Number.isFinite(schoolId) ? { school_id: schoolId } : {}),
       mother_name: student.motherName || "",
       mother_phone: student.motherPhone || "",
       father_name: student.fatherName || "",
