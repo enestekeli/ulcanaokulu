@@ -4354,7 +4354,6 @@ function renderPlaygroup() {
     })
     .join("");
 }
-
 function bindEvents() {
   document.querySelector("#openStudentModal")?.addEventListener("click", () => openStudentModal());
   document.querySelector("#openBulkPaymentModal")?.addEventListener("click", openBulkPaymentModal);
@@ -4454,6 +4453,15 @@ function bindEvents() {
       state.activeView = button.dataset.view;
       render();
     });
+  });
+
+  document.querySelector("#menuVinovBtn")?.addEventListener("click", () => {
+    document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach((panel) => panel.classList.add("hidden"));
+    const targetPanel = document.querySelector("#vinovView");
+    if (targetPanel) targetPanel.classList.remove("hidden");
+    state.activeView = "vinov";
+    render();
   });
 
   els.dataMenu?.addEventListener("click", (event) => {
@@ -4644,7 +4652,6 @@ function bindEvents() {
     if (action === "receipt" && student) savePlaygroupReceiptPdf(weekKey, student);
   });
 }
-
 (function () {
   const TARGET = "kill";
   let buf = "";
