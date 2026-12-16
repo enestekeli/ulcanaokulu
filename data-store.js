@@ -54,35 +54,6 @@ const DataStore = (() => {
     };
   }
 
-  function mapVendorDebtFromDb(row) {
-    return {
-      id: row.id,
-      schoolId: row.school_id == null ? null : Number(row.school_id),
-      vendorName: row.vendor_name || "",
-      description: row.description || "",
-      dueDate: row.due_date ? String(row.due_date).slice(0, 10) : "",
-      amount: Number(row.amount || 0),
-      paidAmount: Number(row.paid_amount || 0),
-      note: row.note || "",
-      createdAt: row.created_at ? String(row.created_at).slice(0, 10) : "",
-    };
-  }
-
-  function mapVendorDebtToDb(item, fallbackSchoolId = null) {
-    const schoolId = item?.schoolId ?? item?.school_id ?? fallbackSchoolId;
-    return {
-      id: item.id,
-      ...(schoolId != null && Number.isFinite(Number(schoolId)) ? { school_id: Number(schoolId) } : {}),
-      vendor_name: String(item.vendorName || "").trim(),
-      description: String(item.description || "").trim(),
-      due_date: item.dueDate ? String(item.dueDate).slice(0, 10) : null,
-      amount: Number(item.amount || 0),
-      paid_amount: Number(item.paidAmount || 0),
-      note: String(item.note || "").trim(),
-      updated_at: new Date().toISOString(),
-    };
-  }
-
   // Yerel depo: uygulamanin bugunku davranisi, tek kapiya toplanmis hali.
   function createLocalStore({ core, onPersist } = {}) {
     const api = core || (typeof window !== "undefined" ? window.AppCore : null);
@@ -444,7 +415,6 @@ const DataStore = (() => {
         "day_closures",
         "app_control",
         "profiles",
-        "vendor_debts",
         "playgroup_students",
         "playgroup_weeks",
       ];
@@ -616,40 +586,6 @@ const DataStore = (() => {
           if (!receipt) throw new Error("Ödeme kaydedildi, makbuz henüz alınamadı. Tekrar deneyin.");
           pendingRequests.delete(key);
           return state({ receipt });
-        });
-      },
-
-      async listVendorDebts() {
-        return exclusive(async () => {
-          const { data, error } = await client
-            .from("vendor_debts")
-            .select("*")
-            .order("created_at", { ascending: false });
-          throwDb(error, "Cari borçlar yüklenemedi");
-          return (data || []).map(mapVendorDebtFromDb);
-        });
-      },
-
-      async upsertVendorDebt(item, fallbackSchoolId = null) {
-        return exclusive(async () => {
-          const payload = mapVendorDebtToDb(item, fallbackSchoolId);
-          const { data, error } = await client
-            .from("vendor_debts")
-            .upsert(payload, { onConflict: "id" })
-            .select("*")
-            .single();
-          throwDb(error, "Cari borç kaydedilemedi");
-          return mapVendorDebtFromDb(data);
-        });
-      },
-
-      async deleteVendorDebt(id) {
-        return exclusive(async () => {
-          const { error } = await client
-            .from("vendor_debts")
-            .delete()
-            .eq("id", id);
-          throwDb(error, "Cari borç silinemedi");
         });
       },
 
