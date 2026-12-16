@@ -129,12 +129,30 @@ function assertPermission(action, payload = null, message = "Bu işlem için yet
   }
 }
 
+function isVinovStudent(student) {
+  if (!student) return false;
+  if (typeof student.isVinov === "boolean") return student.isVinov;
+  if (typeof student.vinov === "boolean") return student.vinov;
+  const rawFlag = String(student.paymentChannel || student.payment_channel || student.vinovStatus || "")
+    .trim()
+    .toLocaleLowerCase("tr-TR");
+  if (rawFlag === "vinov" || rawFlag === "true" || rawFlag === "1" || rawFlag === "evet") {
+    return true;
+  }
+  const haystack = [student.note, student.notes, student.description]
+    .filter(Boolean)
+    .join(" ")
+    .toLocaleLowerCase("tr-TR");
+  return /\bvinov\b/.test(haystack);
+}
+
 const els = {
   savedCount: document.querySelector("#savedCount"),
   navStudents: document.querySelector("#navStudents"),
   navOverdue: document.querySelector("#navOverdue"),
   navDaily: document.querySelector("#navDaily"),
   navReceipts: document.querySelector("#navReceipts"),
+  navVinovCount: document.querySelector("#navVinovCount"),
   navPlaygroupCount: document.querySelector("#navPlaygroupCount"),
   navPgReportCount: document.querySelector("#navPgReportCount"),
   periodLabel: document.querySelector("#periodLabel"),
@@ -315,6 +333,169 @@ function currency(value) {
   return `${numberFormat.format(Number(value || 0))} ₺`;
 }
 
+// ============================================================================
+// UYGULAMA İÇİ BELGE / DEKONT ÖNİZLEME MODALI (MOBİL & WEB GERİ DÖNÜŞ UYUMLU)
+// ============================================================================
+function closePrintablePreviewModal() {
+  const overlay = document.querySelector("#inAppDocPreviewModal");
+  if (overlay) {
+    overlay.remove();
+  }
+  document.body.style.overflow = "";
+}
+
+function openPrintablePreviewModal(html, { title = "Belge Önizleme" } = {}) {
+  closePrintablePreviewModal();
+
+  const overlay = document.createElement("div");
+  overlay.id = "inAppDocPreviewModal";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.style.cssText = [
+    "position:fixed",
+    "inset:0",
+    "z-index:99999",
+    "display:flex",
+    "flex-direction:column",
+    "background:#0f172a",
+    "padding-top:env(safe-area-inset-top, 0px)",
+    "padding-bottom:env(safe-area-inset-bottom, 0px)",
+  ].join(";");
+
+  const toolbar = document.createElement("div");
+  toolbar.style.cssText = [
+    "display:flex",
+    "align-items:center",
+    "justify-content:space-between",
+    "gap:10px",
+    "padding:10px 14px",
+    "background:#16171b",
+    "color:#ffffff",
+    "border-bottom:1px solid rgba(255,255,255,0.14)",
+    "flex:none",
+  ].join(";");
+
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.textContent = "← Geri Dön";
+  backBtn.style.cssText = [
+    "height:36px",
+    "padding:0 14px",
+    "border-radius:6px",
+    "border:1px solid rgba(255,255,255,0.28)",
+    "background:#272930",
+    "color:#ffffff",
+    "font-size:13.5px",
+    "font-weight:600",
+    "cursor:pointer",
+    "white-space:nowrap",
+  ].join(";");
+
+  const titleEl = document.createElement("strong");
+  titleEl.textContent = title;
+  titleEl.style.cssText = [
+    "font-size:13.5px",
+    "font-weight:600",
+    "color:#e2e8f0",
+    "overflow:hidden",
+    "text-overflow:ellipsis",
+    "white-space:nowrap",
+  ].join(";");
+
+  const printBtn = document.createElement("button");
+  printBtn.type = "button";
+  printBtn.textContent = "Yazdır / PDF";
+  printBtn.style.cssText = [
+    "height:36px",
+    "padding:0 14px",
+    "border-radius:6px",
+    "border:0",
+    "background:#c9a865",
+    "color:#16171b",
+    "font-size:13.5px",
+    "font-weight:700",
+    "cursor:pointer",
+    "white-space:nowrap",
+  ].join(";");
+
+  toolbar.append(backBtn, titleEl, printBtn);
+
+  const frameWrap = document.createElement("div");
+  frameWrap.style.cssText = [
+    "flex:1",
+    "min-height:0",
+    "overflow:auto",
+    "-webkit-overflow-scrolling:touch",
+    "background:#e2e8f0",
+    "padding:10px",
+  ].join(";");
+
+  const iframe = document.createElement("iframe");
+  iframe.title = title;
+  iframe.style.cssText = [
+    "width:100%",
+    "height:100%",
+    "min-height:78vh",
+    "border:0",
+    "border-radius:6px",
+    "background:#ffffff",
+    "box-shadow:0 4px 20px rgba(15,23,42,0.18)",
+  ].join(";");
+
+  frameWrap.appendChild(iframe);
+  overlay.append(toolbar, frameWrap);
+  document.body.appendChild(overlay);
+  document.body.style.overflow = "hidden";
+
+  const frameDoc = iframe.contentWindow?.document;
+  if (frameDoc) {
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+  }
+
+  let closedByPop = false;
+  const onPopState = () => {
+    closedByPop = true;
+    window.removeEventListener("popstate", onPopState);
+    document.removeEventListener("keydown", onKeyDown);
+    closePrintablePreviewModal();
+  };
+
+  const onKeyDown = (event) => {
+    if (event.key === "Escape") {
+      cleanupAndClose();
+    }
+  };
+
+  function cleanupAndClose() {
+    window.removeEventListener("popstate", onPopState);
+    document.removeEventListener("keydown", onKeyDown);
+    closePrintablePreviewModal();
+    if (!closedByPop && window.history.state?.docPreviewOpen) {
+      window.history.back();
+    }
+  }
+
+  try {
+    window.history.pushState({ ...(window.history.state || {}), docPreviewOpen: true }, "");
+    window.addEventListener("popstate", onPopState);
+  } catch {
+    // History API kısıtlıysa yalnızca butonla kapatılır
+  }
+
+  document.addEventListener("keydown", onKeyDown);
+  backBtn.addEventListener("click", cleanupAndClose);
+  printBtn.addEventListener("click", () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      window.print();
+    }
+  });
+}
+
 async function normalizeData() {
   if (store.kind === "supabase") return;
   let changed = false;
@@ -402,6 +583,7 @@ function render() {
   }
   if (state.activeView === "daily") renderDailyCollections();
   if (state.activeView === "receipts") renderReceipts();
+  if (state.activeView === "vinov") renderVinovSection();
   if (state.activeView === "playgroup") renderPlaygroup();
   if (state.activeView === "pgReport") renderPlaygroupMonthlyReport();
   applyPermissions();
@@ -431,6 +613,9 @@ function renderMetrics() {
   if (els.navReceipts) els.navReceipts.textContent = state.receipts.length || "";
   if (els.navOverdue) els.navOverdue.textContent = totals.overdue || "";
   if (els.navDaily) els.navDaily.textContent = getDailyRows(new Date()).length || "";
+  if (els.navVinovCount) {
+    els.navVinovCount.textContent = (state.students || []).filter(isVinovStudent).length || "";
+  }
   if (els.navPlaygroupCount) {
     loadPlaygroupData();
     els.navPlaygroupCount.textContent = playgroupState.students.length || "";
@@ -492,6 +677,9 @@ function renderStudents() {
       const openInstallments = unpaidInstallments(student);
       const status = studentStatus(student);
       const hasOverdue = status === "overdue";
+      const vinovBadge = isVinovStudent(student)
+        ? ` <span class="tag now" style="margin-left:6px;vertical-align:middle;">vinov</span>`
+        : "";
 
       const count = student.installments.length;
       const paidCount = count - openInstallments.length;
@@ -503,7 +691,7 @@ function renderStudents() {
           <td class="col-name">
             <button class="person person-link" type="button" data-action="months" data-id="${student.id}"
               title="${escapeHtml(student.name)} — taksit aylarını aç">
-              <strong>${escapeHtml(student.name)}</strong>
+              <strong>${escapeHtml(student.name)}${vinovBadge}</strong>
               <span>${currency(totals.total)} toplam</span>
             </button>
           </td>
@@ -539,6 +727,109 @@ function renderStudents() {
           </td>
         </tr>
       `;
+    })
+    .join("");
+  renderPaymentAvailability();
+}
+
+function renderVinovSection() {
+  const listEl = document.querySelector("#vinovRows");
+  const summaryEl = document.querySelector("#vinovSummary");
+  const allVinov = (state.students || []).filter(isVinovStudent);
+
+  if (els.navVinovCount) {
+    els.navVinovCount.textContent = allVinov.length || "";
+  }
+
+  if (!listEl) return;
+
+  const totals = allVinov.reduce(
+    (acc, student) => {
+      const t = studentTotals(student);
+      acc.count += 1;
+      acc.total += t.total;
+      acc.paid += t.paid;
+      acc.remaining += t.remaining;
+      return acc;
+    },
+    { count: 0, total: 0, paid: 0, remaining: 0 }
+  );
+
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="stat-card"><span>Vinovlu Öğrenci</span><strong>${totals.count}</strong></div>
+      <div class="stat-card"><span>Toplam Tutar</span><strong>${currency(totals.total)}</strong></div>
+      <div class="stat-card"><span>Ödenen</span><strong class="pos">${currency(totals.paid)}</strong></div>
+      <div class="stat-card"><span>Kalan Borç</span><strong class="due">${currency(totals.remaining)}</strong></div>
+    `;
+  }
+
+  const query = String(state.search || "").trim().toLocaleLowerCase("tr-TR");
+  const rows = allVinov.filter((student) => {
+    if (!query) return true;
+    const haystack = [
+      student.name,
+      student.motherName,
+      student.motherPhone,
+      student.fatherName,
+      student.fatherPhone,
+    ]
+      .join(" ")
+      .toLocaleLowerCase("tr-TR");
+    return haystack.includes(query);
+  });
+
+  if (!rows.length) {
+    listEl.innerHTML = `
+      <tr>
+        <td colspan="7">
+          <div class="empty">
+            <strong>Vinovlu öğrenci kaydı bulunamadı</strong>
+            <p>Öğrenci eklerken veya düzenlerken "Vinovlu öğrenci" kutusunu işaretleyerek buradan takip edebilirsiniz.</p>
+          </div>
+        </td>
+      </tr>`;
+    return;
+  }
+
+  listEl.innerHTML = rows
+    .map((student) => {
+      const t = studentTotals(student);
+      const openIns = unpaidInstallments(student);
+      const st = studentStatus(student);
+      const contact = [
+        student.motherName || student.motherPhone
+          ? `Anne: ${[student.motherName, student.motherPhone].filter(Boolean).join(" · ")}`
+          : "",
+        student.fatherName || student.fatherPhone
+          ? `Baba: ${[student.fatherName, student.fatherPhone].filter(Boolean).join(" · ")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" / ");
+
+      return `
+        <tr class="${st === "overdue" ? "is-overdue" : ""}">
+          <td>
+            <button class="person person-link" type="button" data-action="months" data-id="${student.id}">
+              <strong>${escapeHtml(student.name)}</strong>
+              <span>${openIns.length} kalan taksit</span>
+            </button>
+          </td>
+          <td><span class="muted">${escapeHtml(contact || "—")}</span></td>
+          <td class="num"><span class="money">${currency(t.total)}</span></td>
+          <td class="num"><span class="money ${t.paid ? "" : "zero"}">${currency(t.paid)}</span></td>
+          <td class="num"><span class="money ${t.remaining ? "due" : "zero"}">${currency(t.remaining)}</span></td>
+          <td class="pg-status-cell ${st}"><span class="status ${st}">${statusLabel(st)}</span></td>
+          <td class="actions-cell">
+            <div class="row-actions">
+              <button class="small-button accent" type="button" data-action="pay" data-id="${student.id}" ${
+                !openIns.length ? "disabled" : ""
+              }>Ödeme al</button>
+              <button class="small-button" type="button" data-action="edit" data-id="${student.id}">Düzenle</button>
+            </div>
+          </td>
+        </tr>`;
     })
     .join("");
   renderPaymentAvailability();
@@ -1018,6 +1309,8 @@ function openStudentModal(student) {
   document.querySelector("#fatherPhone").value = student?.fatherPhone || "";
   document.querySelector("#startMonth").value = student?.startMonth ?? 9;
   document.querySelector("#installmentCount").value = tuitionInstallments.length || 9;
+  const vinovCheckbox = document.querySelector("#studentIsVinov");
+  if (vinovCheckbox) vinovCheckbox.checked = isVinovStudent(student);
   els.modalTitle.textContent = student ? "Öğrenciyi düzenle" : "Öğrenci ekle";
   els.deleteStudentBtn.hidden = !student || !can("student:delete");
   updatePlanPreview();
@@ -1152,6 +1445,7 @@ async function saveStudent(event) {
   const startMonth = Number(document.querySelector("#startMonth").value);
   const installmentCount = Number(document.querySelector("#installmentCount").value);
   const editedInstallments = readInstallmentEditor();
+  const isVinov = Boolean(document.querySelector("#studentIsVinov")?.checked);
 
   if (!Number.isFinite(totalFee) || totalFee < 0) {
     await window.tahsilatApi.notify({
@@ -1229,6 +1523,8 @@ async function saveStudent(event) {
     totalFee,
     stationeryFee,
     startMonth,
+    isVinov,
+    vinov: isVinov,
     installments: [...editedInstallments, ...buildStudentStationeryInstallments(current, stationeryFee, startMonth)],
   };
 
@@ -2430,6 +2726,7 @@ function clearScreen() {
   refreshFailures = 0;
   stopSync();
   store.clearCache();
+  closePrintablePreviewModal();
   if (els.appShell) els.appShell.hidden = true;
   state.students = [];
   state.receipts = [];
@@ -2456,6 +2753,7 @@ function clearScreen() {
   renderInstallments();
   renderDailyCollections();
   renderReceipts();
+  renderVinovSection();
 }
 
 function blockScreen(gate) {
@@ -3529,13 +3827,7 @@ async function exportMonthlyReportPdf() {
     return;
   }
 
-  const win = window.open("", "_blank");
-  if (win) {
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    win.print();
-  }
+  openPrintablePreviewModal(html, { title: "Aylık Finansal Rapor" });
 }
 
 async function exportMonthlyReportExcel() {
@@ -3971,13 +4263,7 @@ async function savePlaygroupReceiptPdf(weekKey, student, recOverride = null) {
     return;
   }
 
-  const win = window.open("", "_blank");
-  if (win) {
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    win.print();
-  }
+  openPrintablePreviewModal(html, { title: `${student.name} · Tahsilat Makbuzu` });
 }
 
 function renderPlaygroup() {
@@ -4106,6 +4392,7 @@ function bindEvents() {
   els.searchInput?.addEventListener("input", (event) => {
     state.search = event.target.value;
     renderStudents();
+    if (state.activeView === "vinov") renderVinovSection();
   });
   els.studentStatusFilter?.addEventListener("change", (event) => {
     state.studentStatusFilter = event.target.value;
@@ -4147,7 +4434,7 @@ function bindEvents() {
     if (target.dataset.action === "edit") openStudentModal(state.students.find((student) => student.id === target.dataset.id));
     if (target.dataset.action === "months") openMonthsModal(target.dataset.id);
     if (target.dataset.action === "pay") openPaymentModal(target.dataset.id);
-    if (target.dataset.action === "pay-installment") openPaymentModal(target.dataset.student, target.dataset.installment);
+    if (target.dataset.action === "pay-installment") openPaymentModal(target.student, target.dataset.installment);
     if (target.dataset.action === "pdf-receipt") saveReceiptPdf(target.dataset.id);
     if (target.dataset.action === "unpaid-month-pdf") {
       event.preventDefault();
@@ -4203,6 +4490,7 @@ function bindEvents() {
       els.searchInput.value = "";
       state.search = "";
       renderStudents();
+      if (state.activeView === "vinov") renderVinovSection();
     }
   });
 
