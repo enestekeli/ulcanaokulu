@@ -2,7 +2,7 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://gzghsqpycxybxqblmaly.supabase.co wss://gzghsqpycxybxqblmaly.supabase.co https://api.frankfurter.app https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://gzghsqpycxybxqblmaly.supabase.co wss://gzghsqpycxybxqblmaly.supabase.co https://api.frankfurter.app https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self' blob: data:" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tahsilat Yönetimi</title>
     <link rel="icon" href="build/icon.png" />
@@ -61,6 +61,13 @@
               Öğrenciler
             </span>
             <em class="nav-count" id="navStudents"></em>
+          </button>
+          <button class="nav-item" type="button" data-view="vinov" id="navVinov">
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M6.5 12.5h3" /></svg>
+              Vinovlu
+            </span>
+            <em class="nav-count" id="navVinovCount"></em>
           </button>
           <button class="nav-item" type="button" data-view="payments">
             <span class="nav-label">
@@ -216,6 +223,34 @@
                 </tr>
               </thead>
               <tbody id="studentRows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel hidden" id="vinovView" aria-label="Vinovlu Öğrenciler">
+          <div class="panel-header">
+            <div>
+              <h2>Vinovlu Öğrenciler</h2>
+              <p>Vinov ile takip edilen öğrencilerin bakiye ve taksit özeti.</p>
+            </div>
+          </div>
+
+          <div class="summary-strip" id="vinovSummary"></div>
+
+          <div class="table-wrap">
+            <table class="pg-statement-table">
+              <thead>
+                <tr>
+                  <th>ÖĞRENCİ</th>
+                  <th>VELİ İLETİŞİM</th>
+                  <th class="num">TOPLAM</th>
+                  <th class="num">ÖDENEN</th>
+                  <th class="num">KALAN</th>
+                  <th class="center">DURUM</th>
+                  <th>İŞLEM</th>
+                </tr>
+              </thead>
+              <tbody id="vinovRows"></tbody>
             </table>
           </div>
         </section>
@@ -413,6 +448,10 @@
                 <input id="stationeryFee" type="text" inputmode="decimal" data-money placeholder="0" />
                 <span>₺</span>
               </div>
+            </label>
+            <label class="toggle" style="align-self: end; min-height: 34px;">
+              <input type="checkbox" id="studentIsVinov" />
+              <span>Vinovlu öğrenci</span>
             </label>
           </div>
         </fieldset>
