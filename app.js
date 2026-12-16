@@ -292,7 +292,6 @@ function runAction(action, { write = false } = {}) {
     }
   };
 }
-
 function renderAdminSchoolFilter() {
   const wrap = els.adminSchoolFilterWrap || document.querySelector("#adminSchoolFilterWrap");
   const select = els.adminSchoolFilter || document.querySelector("#adminSchoolFilter");
@@ -309,7 +308,11 @@ function renderAdminSchoolFilter() {
   if (wrap) wrap.hidden = false;
   if (studentSchoolWrap) studentSchoolWrap.hidden = false;
 
-  const schoolMap = new Map();
+  const schoolMap = new Map([
+    [1, "Okul 1"],
+    [2, "Okul 2"],
+  ]);
+
   (state.schools || []).forEach((sc) => {
     if (sc && sc.id != null) {
       schoolMap.set(Number(sc.id), sc.name || `Okul ${sc.id}`);
@@ -325,32 +328,39 @@ function renderAdminSchoolFilter() {
     }
   });
 
-  if (!schoolMap.size) {
-    schoolMap.set(1, "Okul 1");
-    schoolMap.set(2, "Okul 2");
-  }
-
   if (select) {
-    const prev = state.selectedSchool || "all";
-    select.innerHTML = [
+    const prev = String(state.selectedSchool || select.value || "all");
+    const nextHtml = [
       `<option value="all">Tüm okullar</option>`,
       ...[...schoolMap.entries()].map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`),
     ].join("");
-    select.value = prev === "all" || schoolMap.has(Number(prev)) ? prev : "all";
-    state.selectedSchool = select.value;
+
+    if (select.dataset.optionsHash !== nextHtml) {
+      select.innerHTML = nextHtml;
+      select.dataset.optionsHash = nextHtml;
+    }
+
+    const validValue = prev === "all" || schoolMap.has(Number(prev)) ? prev : "all";
+    if (select.value !== validValue) {
+      select.value = validValue;
+    }
+    state.selectedSchool = validValue;
   }
 
   if (studentSchoolSelect) {
-    const currentVal = studentSchoolSelect.value;
-    studentSchoolSelect.innerHTML = [...schoolMap.entries()]
+    const studentOptionsHtml = [...schoolMap.entries()]
       .map(([id, name]) => `<option value="${id}">${escapeHtml(name)}</option>`)
       .join("");
-    if (currentVal && schoolMap.has(Number(currentVal))) {
-      studentSchoolSelect.value = currentVal;
+    if (studentSchoolSelect.dataset.optionsHash !== studentOptionsHtml) {
+      const currentVal = studentSchoolSelect.value;
+      studentSchoolSelect.innerHTML = studentOptionsHtml;
+      studentSchoolSelect.dataset.optionsHash = studentOptionsHtml;
+      if (currentVal && schoolMap.has(Number(currentVal))) {
+        studentSchoolSelect.value = currentVal;
+      }
     }
   }
 }
-
 function applyPermissions() {
   renderAdminSchoolFilter();
   renderDayStatus();
