@@ -62,13 +62,6 @@
             </span>
             <em class="nav-count" id="navStudents"></em>
           </button>
-          <button class="nav-item" type="button" data-view="vinov" id="navVinov">
-            <span class="nav-label">
-              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M6.5 12.5h3" /></svg>
-              Vinovlu
-            </span>
-            <em class="nav-count" id="navVinovCount"></em>
-          </button>
           <button class="nav-item" type="button" data-view="payments">
             <span class="nav-label">
               <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2" /><path d="M3 8.5h14M6.5 3v3M13.5 3v3" /></svg>
@@ -131,7 +124,7 @@
                 <svg viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
               </summary>
               <div class="menu-panel">
-                <button type="button" id="openStudentModal">+ Öğrenci ekle</button>
+                <button type="button" data-view="vinov" id="menuVinovBtn">Vinovlu öğrenciler</button>
                 <button type="button" id="openBulkPaymentModal">Toplu ödeme</button>
                 <hr />
                 <button type="button" id="exportBtn">Excel listesi indir</button>
@@ -144,6 +137,7 @@
                 <button type="button" id="backupFolderLink" hidden>Yerel yedek klasörü</button>
               </div>
             </details>
+            <button class="primary-button" type="button" id="openStudentModal">+ Öğrenci ekle</button>
           </div>
         </header>
         <div id="operationStatus" class="operation-status" role="status" aria-live="polite" hidden>
