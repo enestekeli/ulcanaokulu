@@ -41,6 +41,19 @@ const DataStore = (() => {
     }
   }
 
+  function normalizeStudentVinov(student) {
+    if (!student || typeof student !== "object") return student;
+    const raw = student.isVinov ?? student.vinov ?? student.is_vinov ?? false;
+    const flag = typeof raw === "boolean"
+      ? raw
+      : ["true", "1", "evet", "vinov"].includes(String(raw).trim().toLocaleLowerCase("tr-TR"));
+    return {
+      ...student,
+      isVinov: flag,
+      vinov: flag,
+    };
+  }
+
   // Yerel depo: uygulamanin bugunku davranisi, tek kapiya toplanmis hali.
   function createLocalStore({ core, onPersist } = {}) {
     const api = core || (typeof window !== "undefined" ? window.AppCore : null);
@@ -51,6 +64,7 @@ const DataStore = (() => {
 
     if (!Array.isArray(students)) students = [];
     if (!Array.isArray(receipts)) receipts = [];
+    students = students.map(normalizeStudentVinov);
 
     function snapshot() {
       return JSON.stringify(
@@ -86,8 +100,6 @@ const DataStore = (() => {
       kind: "local",
       snapshot,
 
-      // Yerel depoda kimlik dogrulama yok; kapi hep acik. SupabaseStore burada
-      // gercek oturum/rol/kill switch durumunu dondurecek.
       async getSession() {
         return { ok: true, role: "admin" };
       },
@@ -97,20 +109,21 @@ const DataStore = (() => {
       },
 
       async load() {
+        students = students.map(normalizeStudentVinov);
         return state();
       },
 
-      // normalizeData gibi toplu duzeltmeler icin.
       async saveStudents(next) {
-        students = next;
+        students = (Array.isArray(next) ? next : []).map(normalizeStudentVinov);
         persist();
         return state();
       },
 
       async saveStudent(student) {
-        const index = students.findIndex((item) => item.id === student.id);
-        if (index >= 0) students[index] = student;
-        else students.unshift(student);
+        const normalized = normalizeStudentVinov(student);
+        const index = students.findIndex((item) => item.id === normalized.id);
+        if (index >= 0) students[index] = normalized;
+        else students.unshift(normalized);
         persist();
         return state();
       },
@@ -121,29 +134,19 @@ const DataStore = (() => {
         return state();
       },
 
-      // Excel ice aktarimi: mevcut kayitlarin ustune ekler.
       async addStudents(list) {
-        students = [...list, ...students];
+        students = [...(Array.isArray(list) ? list.map(normalizeStudentVinov) : []), ...students];
         persist();
         return state();
       },
 
-      // Yedekten geri yukleme ve mock veri.
       async replaceAll({ students: nextStudents, receipts: nextReceipts }) {
-        students = Array.isArray(nextStudents) ? nextStudents : [];
+        students = Array.isArray(nextStudents) ? nextStudents.map(normalizeStudentVinov) : [];
         receipts = Array.isArray(nextReceipts) ? nextReceipts : [];
         persist();
         return state();
       },
 
-      // Tek kapi: hem tek taksit odemesi hem toplu odeme.
-      //
-      //   installmentId verilirse  -> tutarin tamami o taksite yazilir, taksit
-      //                               buyurse kalan aylar yeniden bolunur.
-      //   installmentId verilmezse -> en eski acik taksitten baslayarak dagitilir.
-      //
-      // Supabase surumu ayni dagitimi hesaplayip record_payment RPC'sine
-      // gonderecek; hesap mantigi her iki durumda da app-core.js'te kalir.
       async killSwitch() {
         throw new Error("Yerel depoda kill switch yok");
       },
@@ -209,7 +212,6 @@ const DataStore = (() => {
           id: api.uid("rec"),
           number: api.nextReceiptNumber(receipts),
           studentId: student.id,
-          // studentName de tutulur: makbuz, kesildigi andaki adi gostermeli.
           studentName: student.name,
           month,
           dueYear,
@@ -331,12 +333,8 @@ const DataStore = (() => {
       return rpc("sync_state", { p_data: false });
     }
 
-    // Makbuzdaki "kim aldi" etiketi icin profiller. RLS: admin okulundaki tum
-    // profilleri, personel yalnizca kendini gorur. Etiket bilgi amacli; okuma
-    // basarisiz olursa veri yuklemesi durmaz, son bilinen liste kullanilir.
     async function loadProfiles() {
       if (typeof client.from !== "function") return profiles;
-      // clearCache() bu istegi de iptal edebilsin; takilan istek kuyrugu kilitlemesin.
       const controller = new AbortController();
       activeRequests.add(controller);
       const timer = setTimeout(() => controller.abort(), 15000);
@@ -365,12 +363,15 @@ const DataStore = (() => {
         throw error;
       }
       if (gate.rows) {
-        // Liste yalnizca oturum hala gecerliyse yazilir; admin olmayan rol icin
-        // her zaman bosaltilir (rol dusurulmesi / cikis-giris yarisi).
         const nextProfiles = gate.role === "admin" ? await loadProfiles() : [];
         if (expected !== generation) throw new Error("Oturum kapandı.");
         profiles = nextProfiles;
-        cached = { ...db.fromDatabase({ ...gate.rows, profiles }, api), dayClosures: gate.rows.dayClosures || [] };
+        const mapped = db.fromDatabase({ ...gate.rows, profiles }, api);
+        cached = {
+          ...mapped,
+          students: (mapped.students || []).map(normalizeStudentVinov),
+          dayClosures: gate.rows.dayClosures || [],
+        };
         revision = gate.revision;
       }
       return state({ changed: Boolean(gate.rows), role: gate.role, businessDate: gate.businessDate });
@@ -445,32 +446,40 @@ const DataStore = (() => {
 
       async saveStudent(student) {
         return exclusive(async () => {
+          const normalized = normalizeStudentVinov(student);
           await rpc("save_student_graph", {
-            p_student: db.toStudentRow(student), p_installments: db.toInstallmentRows(student),
-            p_expected_version: student.version ?? null,
+            p_student: db.toStudentRow(normalized),
+            p_installments: db.toInstallmentRows(normalized),
+            p_expected_version: normalized.version ?? null,
           });
-          return loadRows();
+          return loadRows({ force: true });
         });
       },
 
       async removeStudent(id) {
         return exclusive(async () => {
           await rpc("archive_student", { p_student_id: id });
-          return loadRows();
+          return loadRows({ force: true });
         });
       },
 
       addStudents(list, { onProgress = () => {} } = {}) {
         return exclusive(async () => {
           if (!list?.length) return state();
-          const graphs = list.map(student => ({ student: db.toStudentRow(student), installments: db.toInstallmentRows(student) }));
+          const graphs = list.map((student) => {
+            const normalized = normalizeStudentVinov(student);
+            return {
+              student: db.toStudentRow(normalized),
+              installments: db.toInstallmentRows(normalized),
+            };
+          });
           const key = JSON.stringify(graphs);
           const id = pendingRequests.get(key) || api.uid("import");
           pendingRequests.set(key, id);
           onProgress("saving", list.length);
           await rpc("import_students", { p_request_id: id, p_students: graphs }, 90000);
           onProgress("refreshing", list.length);
-          const next = await loadRows();
+          const next = await loadRows({ force: true });
           pendingRequests.delete(key);
           return next;
         });
@@ -505,15 +514,15 @@ const DataStore = (() => {
 
       async updatePayment({ receiptId, amount, method, note, expectedVersion }) {
         return exclusive(async () => {
-          const loaded = await loadRows();
-          const receipt = loaded.receipts.find(item => item.id === receiptId);
-          const student = loaded.students.find(item => item.id === receipt?.studentId);
+          const loaded = await loadRows({ force: true });
+          const receipt = loaded.receipts.find((item) => item.id === receiptId);
+          const student = loaded.students.find((item) => item.id === receipt?.studentId);
           if (!student || !receipt) throw new Error("Tahsilat bulunamadı. Listeyi yenileyin.");
           if (String(student.version) !== String(expectedVersion)) throw new Error("Kayıt başka bilgisayarda değişti. Pencereyi kapatıp yeniden açın.");
           const draft = api.reverseReceipt(student, receipt);
           const installmentId = receipt.lineItems.length === 1 ? receipt.lineItems[0].installmentId : null;
-          const eligible = installmentId && draft.installments.find(item => item.id === installmentId);
-          const remaining = draft.installments.filter(item => !eligible || (item.type || "tuition") === (eligible.type || "tuition"))
+          const eligible = installmentId && draft.installments.find((item) => item.id === installmentId);
+          const remaining = draft.installments.filter((item) => !eligible || (item.type || "tuition") === (eligible.type || "tuition"))
             .reduce((sum, item) => sum + api.installmentRemaining(item), 0);
           if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) throw new Error("Tutar sıfırdan büyük ve açık bakiye içinde olmalı.");
           const payload = db.toPaymentPayload(draft, { installmentId, amount, method, note }, api);
@@ -537,12 +546,11 @@ const DataStore = (() => {
           try {
             data = await rpc("record_payment_once", { p_request_id: request.id, p_payload: request.payload }, 90000);
           } catch (error) {
-            // Kesin DB reddinde duzeltilebilir; ag hatasinda ayni anahtar korunur.
             if (/^(22|23|40|42|PDC01)/.test(error.code || "")) pendingRequests.delete(key);
             throw error;
           }
           const paymentId = Array.isArray(data) ? data[0]?.payment_id : data?.payment_id;
-          const next = await loadRows();
+          const next = await loadRows({ force: true });
           const receipt = next.receipts.find((item) => item.id === paymentId);
           if (!receipt) throw new Error("Ödeme kaydedildi, makbuz henüz alınamadı. Tekrar deneyin.");
           pendingRequests.delete(key);
