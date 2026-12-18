@@ -3841,11 +3841,11 @@ function monthlyReportHtml(months, filterLabel) {
         <title>Aylık Finansal ve Tahsilat Raporu</title>
         <style>
           @page { size: A4; margin: 12mm; }
-          * {
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-            color-adjust: exact !important;
-          }
+* {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  color-adjust: exact !important;
+}
           body {
             margin: 0;
             color: #0f172a;
