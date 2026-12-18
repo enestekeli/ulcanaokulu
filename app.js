@@ -5128,7 +5128,6 @@ function bindEvents() {
     if (billBtn) {
       const found = billsState.bills.find((b) => b.id === billBtn.dataset.id);
       if (found) openBillModal(found);
-      return;
     }
   });
 
@@ -5243,6 +5242,7 @@ function formatPctBadge(currentVal, refVal, label) {
 function renderBills() {
   if (!isAdmin()) return;
   const summaryEl = document.querySelector("#billsSummary");
+  const aggEl = document.querySelector("#billAggregateRows");
   const rowsEl = document.querySelector("#billRows");
   const yearFilter = document.querySelector("#billYearFilter");
   const navCount = document.querySelector("#navBillsCount");
@@ -5259,7 +5259,8 @@ function renderBills() {
   }
   const selectedYear = yearFilter?.value || "all";
 
-  const visibleMeterIds = new Set(getVisibleMeters().map((m) => m.id));
+  const visibleMeters = getVisibleMeters();
+  const visibleMeterIds = new Set(visibleMeters.map((m) => m.id));
   const allSchoolBills = billsState.bills.filter((b) => visibleMeterIds.has(b.meter_id));
 
   const filtered = allSchoolBills.filter((b) => {
@@ -5271,6 +5272,7 @@ function renderBills() {
 
   if (navCount) navCount.textContent = allSchoolBills.length || "";
 
+  // 1) Toplu gider özeti (üst kartlar)
   const totalTl = filtered.reduce((s, b) => s + Number(b.amount || 0), 0);
   const totalCons = filtered.reduce((s, b) => s + Number(b.consumption || 0), 0);
   const avgUnit = totalCons > 0 ? totalTl / totalCons : 0;
@@ -5281,12 +5283,54 @@ function renderBills() {
   const summerAvg = summerBills.length ? summerBills.reduce((s, b) => s + Number(b.amount || 0), 0) / summerBills.length : 0;
 
   summaryEl.innerHTML = `
-    <div class="stat-card"><span>Toplam Fatura</span><strong>${currency(totalTl)}</strong></div>
+    <div class="stat-card"><span>Toplam Gider (Toplu)</span><strong>${currency(totalTl)}</strong></div>
     <div class="stat-card"><span>Toplam Tüketim</span><strong>${totalCons.toLocaleString("tr-TR", { maximumFractionDigits: 1 })}</strong></div>
     <div class="stat-card"><span>Ort. Birim Fiyat</span><strong>${avgUnit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺</strong></div>
-    <div class="stat-card"><span>Kış Ort. / Yaz Ort.</span><strong>${currency(winterAvg)} / ${currency(summerAvg)}</strong></div>
+    <div class="stat-card"><span>Kış / Yaz Ort.</span><strong>${currency(winterAvg)} · ${currency(summerAvg)}</strong></div>
   `;
 
+  // 2) Okul + Tür bazlı toplu kırılım tablosu
+  if (aggEl) {
+    const aggMap = new Map();
+    filtered.forEach((b) => {
+      const key = `${b.school_id}:${b.utility_type}`;
+      const cur = aggMap.get(key) || {
+        schoolId: b.school_id,
+        utilityType: b.utility_type,
+        meterIds: new Set(),
+        consumption: 0,
+        amount: 0,
+      };
+      cur.meterIds.add(b.meter_id);
+      cur.consumption += Number(b.consumption || 0);
+      cur.amount += Number(b.amount || 0);
+      aggMap.set(key, cur);
+    });
+
+    const aggRows = [...aggMap.values()].sort(
+      (a, b) => Number(a.schoolId) - Number(b.schoolId) || String(a.utilityType).localeCompare(String(b.utilityType))
+    );
+
+    aggEl.innerHTML = aggRows.length
+      ? aggRows
+          .map((row) => {
+            const meta = BILL_TYPES[row.utilityType] || { label: row.utilityType, unit: "" };
+            const unitPrice = row.consumption > 0 ? row.amount / row.consumption : 0;
+            return `
+              <tr>
+                <td><strong>${escapeHtml(getSchoolNameById(row.schoolId))}</strong></td>
+                <td>${escapeHtml(meta.label)}</td>
+                <td class="num">${row.meterIds.size}</td>
+                <td class="num"><strong>${row.consumption.toLocaleString("tr-TR", { maximumFractionDigits: 2 })} ${escapeHtml(meta.unit)}</strong></td>
+                <td class="num"><span class="money">${currency(row.amount)}</span></td>
+                <td class="num">${unitPrice.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺/${escapeHtml(meta.unit)}</td>
+              </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="6"><div class="empty"><strong>Toplu kırılım yok</strong><p>Filtreye uygun fatura bulunmuyor.</p></div></td></tr>`;
+  }
+
+  // 3) Sayaç bazlı ayrı fatura ve karşılaştırma tablosu
   if (!filtered.length) {
     rowsEl.innerHTML = `
       <tr>
@@ -5301,6 +5345,15 @@ function renderBills() {
   }
 
   const meterMap = new Map(billsState.meters.map((m) => [m.id, m]));
+  const meterSeasonStats = new Map();
+  allSchoolBills.forEach((b) => {
+    const key = `${b.meter_id}:${b.season}`;
+    const cur = meterSeasonStats.get(key) || { sum: 0, count: 0 };
+    cur.sum += Number(b.consumption || 0);
+    cur.count += 1;
+    meterSeasonStats.set(key, cur);
+  });
+
   rowsEl.innerHTML = filtered
     .map((bill) => {
       const meter = meterMap.get(bill.meter_id) || {};
@@ -5316,9 +5369,17 @@ function renderBills() {
         (x) => x.meter_id === bill.meter_id && Number(x.bill_year) === Number(bill.bill_year) - 1 && Number(x.bill_month) === Number(bill.bill_month)
       );
 
+      const seasonStat = meterSeasonStats.get(`${bill.meter_id}:${bill.season}`);
+      const otherSeasonAvg = seasonStat && seasonStat.count > 1
+        ? (seasonStat.sum - Number(bill.consumption || 0)) / (seasonStat.count - 1)
+        : null;
+
       const cmpBadges = [
         prevBill ? formatPctBadge(Number(bill.consumption), Number(prevBill.consumption), "Önceki ay") : "",
         yoyBill ? formatPctBadge(Number(bill.consumption), Number(yoyBill.consumption), "Geçen yıl aynı ay") : "",
+        otherSeasonAvg && otherSeasonAvg > 0
+          ? formatPctBadge(Number(bill.consumption), otherSeasonAvg, `${SEASON_LABELS[bill.season] || ""} ort.`)
+          : "",
       ].filter(Boolean).join(" ") || `<span class="muted">Karşılaştırma için ek dönem yok</span>`;
 
       return `
