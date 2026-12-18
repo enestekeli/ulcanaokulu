@@ -2663,4 +2663,90 @@ fieldset:last-of-type .form-grid {
   .summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+   .bills-type-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 14px 0 18px;
+}
+
+.bill-type-card {
+  border: 1px solid var(--border, #d8dde6);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--surface, #fff);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bill-type-card[data-type="electricity"] { border-top: 3px solid #d97706; }
+.bill-type-card[data-type="water"]       { border-top: 3px solid #0284c7; }
+.bill-type-card[data-type="gas"]         { border-top: 3px solid #dc2626; }
+
+.bills-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.bill-compare-card {
+  border: 1px solid var(--border, #d8dde6);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--surface, #fff);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bill-compare-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.bill-compare-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--surface-alt, #f8fafc);
+}
+
+.bill-compare-metrics span { display: block; font-size: 11px; color: #64748b; }
+.bill-compare-metrics strong { font-size: 14px; }
+
+.bill-delta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.delta-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+}
+.delta-pill.up   { background: #fee2e2; color: #991b1b; }
+.delta-pill.down { background: #dcfce7; color: #166534; }
+
+.season-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.season-bar > i {
+  display: block;
+  height: 100%;
+  background: #1b365d;
+  border-radius: 999px;
+}
 }
