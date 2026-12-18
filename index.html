@@ -928,8 +928,11 @@
         }
 
         function parseMoneyText(text) {
-          const cleaned = String(text || "").replace(/[^\d,-]/g, "").replace(",", ".");
-          const num = Number(cleaned);
+          const normalized = String(text || "")
+            .replace(/[^\d.,-]/g, "")
+            .replace(/\.(?=\d{3}(?:\D|$))/g, "")
+            .replace(",", ".");
+          const num = Number(normalized);
           return Number.isFinite(num) ? num : 0;
         }
 
