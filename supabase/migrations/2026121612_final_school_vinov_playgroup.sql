@@ -586,7 +586,7 @@ create table if not exists public.playgroup_students (
   name        text not null,
   parent_info text not null default '',
   weekly_fee  integer not null default 0 check (weekly_fee >= 0),
-  created_by  uuid,
+  created_by  uuid default auth.uid() references auth.users(id),
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
