@@ -57,31 +57,8 @@ begin
     'payments', coalesce((select jsonb_agg(p order by p.created_at desc, p.id) from public.payments p), '[]'::jsonb),
     'paymentLines', coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l), '[]'::jsonb)
   ));
-end $$;
-  select * into v_profile from public.profiles where id = auth.uid();
-  if not coalesce(v_profile.active, false) or v_profile.school_id is null then
-    return jsonb_build_object('reason', 'inactive');
-  end if;
-
-  v_revision := auth.uid()::text || ':' || public.sync_version();
-  v_result := jsonb_build_object(
-    'ok', true,
-    'role', v_profile.role,
-    'school_id', v_profile.school_id,
-    'revision', v_revision
-  );
-
-  if not p_data or p_revision = v_revision then
-    return v_result;
-  end if;
-
-  return v_result || jsonb_build_object('rows', jsonb_build_object(
-    'students', coalesce((select jsonb_agg(s order by s.name, s.id) from public.students s), '[]'::jsonb),
-    'installments', coalesce((select jsonb_agg(i order by i.id) from public.installments i), '[]'::jsonb),
-    'payments', coalesce((select jsonb_agg(p order by p.created_at desc, p.id) from public.payments p), '[]'::jsonb),
-    'paymentLines', coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l), '[]'::jsonb)
-  ));
-end $$;
+end;
+$$;
 
 -- 4. save_student_graph: is_vinov ve admin icin coklu okul destegi
 create or replace function public.save_student_graph(
