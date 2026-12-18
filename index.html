@@ -426,7 +426,7 @@
           <div class="panel-header">
             <div>
               <h2>Elektrik, Su ve Doğalgaz Faturaları</h2>
-              <p>Okul ve sayaç bazlı tüketim (kWh / m³), birim fiyat ve yaz/kış karşılaştırması.</p>
+              <p>Sayaçlar ayrı girilir ve karşılaştırılır; gider özeti ve okul/tür kırılımı toplu görünür.</p>
             </div>
             <div class="panel-tools">
               <label class="field-inline">
@@ -458,6 +458,24 @@
 
           <div class="summary-strip" id="billsSummary"></div>
 
+          <h3 class="bills-section-title">Toplu Gider Özeti (Okul + Tür)</h3>
+          <div class="table-wrap" style="margin-bottom: 18px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Okul</th>
+                  <th>Tür</th>
+                  <th class="num">Sayaç Adedi</th>
+                  <th class="num">Toplam Tüketim</th>
+                  <th class="num">Toplam Gider</th>
+                  <th class="num">Ort. Birim Fiyat</th>
+                </tr>
+              </thead>
+              <tbody id="billAggregateRows"></tbody>
+            </table>
+          </div>
+
+          <h3 class="bills-section-title">Sayaç Bazlı Fatura ve Karşılaştırma</h3>
           <div class="table-wrap" style="margin-bottom: 18px;">
             <table>
               <thead>
@@ -468,7 +486,7 @@
                   <th class="num">Tüketim</th>
                   <th class="num">Tutar</th>
                   <th class="num">Birim Fiyat</th>
-                  <th>Karşılaştırma (Önceki Ay / Geçen Yıl Aynı Ay)</th>
+                  <th>Sayaç Karşılaştırması (Önceki Ay / Geçen Yıl / Mevsim Ort.)</th>
                   <th aria-label="İşlemler"></th>
                 </tr>
               </thead>
