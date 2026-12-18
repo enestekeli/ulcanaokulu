@@ -772,6 +772,17 @@ function renderMetrics() {
     els.navPlaygroupCount.textContent = getVisiblePlaygroupStudents().length || "";
   }
 
+  const navBillsCount = document.querySelector("#navBillsCount");
+  if (navBillsCount) {
+    if (!isAdmin()) {
+      navBillsCount.textContent = "";
+    } else {
+      const visibleMeterIds = new Set(getVisibleMeters().map((m) => m.id));
+      const visibleBillCount = (billsState.bills || []).filter((b) => visibleMeterIds.has(b.meter_id)).length;
+      navBillsCount.textContent = visibleBillCount || "";
+    }
+  }
+
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
   if (els.collectionBar) els.collectionBar.style.width = `${ratio}%`;
   if (els.collectionLabel) els.collectionLabel.textContent = visibleStudents.length
@@ -4842,6 +4853,7 @@ function bindEvents() {
     state.selectedSchool = event.target.value || "all";
     state.openMonths = null;
     render();
+    if (isAdmin()) renderBills();
   });
 
   document.body.addEventListener("click", (event) => {
