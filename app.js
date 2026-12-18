@@ -738,6 +738,18 @@ function render() {
   if (state.activeView === "bills" && isAdmin()) renderBills();
 }
 
+function renderBillsNavCount() {
+  const navCount = document.querySelector("#navBillsCount");
+  if (!navCount) return;
+  if (!isAdmin()) {
+    navCount.textContent = "";
+    return;
+  }
+  const visibleMeterIds = new Set(getVisibleMeters().map((m) => m.id));
+  const visibleBillCount = (billsState.bills || []).filter((b) => visibleMeterIds.has(b.meter_id)).length;
+  navCount.textContent = visibleBillCount || "";
+}
+
 function renderMetrics() {
   const visibleStudents = getVisibleStudents();
   const visibleReceipts = getVisibleReceipts();
@@ -772,16 +784,7 @@ function renderMetrics() {
     els.navPlaygroupCount.textContent = getVisiblePlaygroupStudents().length || "";
   }
 
-  const navBillsCount = document.querySelector("#navBillsCount");
-  if (navBillsCount) {
-    if (!isAdmin()) {
-      navBillsCount.textContent = "";
-    } else {
-      const visibleMeterIds = new Set(getVisibleMeters().map((m) => m.id));
-      const visibleBillCount = (billsState.bills || []).filter((b) => visibleMeterIds.has(b.meter_id)).length;
-      navBillsCount.textContent = visibleBillCount || "";
-    }
-  }
+  renderBillsNavCount();
 
   const ratio = totals.total > 0 ? Math.round((totals.paid / totals.total) * 100) : 0;
   if (els.collectionBar) els.collectionBar.style.width = `${ratio}%`;
@@ -2852,7 +2855,7 @@ async function refreshFromStore({ force = false } = {}) {
     if (expected !== uiGeneration || writeBusy) return;
     refreshFailures = 0;
     apply(result);
-    if (result.changed) {
+    if (result.changed || (isAdmin() && !billsState.bills.length)) {
       await syncPlaygroupFromSupabase({ migrateLocalIfEmpty: false });
       await syncBillsFromSupabase();
       render();
@@ -5135,7 +5138,7 @@ function bindEvents() {
     document.querySelector(sel)?.addEventListener("change", renderBills);
   });
 
- document.body.addEventListener("click", (event) => {
+  document.body.addEventListener("click", (event) => {
     const billBtn = event.target.closest("button[data-bill-action='edit']");
     if (billBtn) {
       const found = billsState.bills.find((b) => b.id === billBtn.dataset.id);
@@ -5231,8 +5234,7 @@ async function syncBillsFromSupabase() {
   if (!isAdmin()) {
     billsState.meters = [];
     billsState.bills = [];
-    const navCount = document.querySelector("#navBillsCount");
-    if (navCount) navCount.textContent = "";
+    renderBillsNavCount();
     return;
   }
   const sb = getBillSupabaseClient();
@@ -5242,11 +5244,13 @@ async function syncBillsFromSupabase() {
     sb.from("utility_meters").select("*").order("school_id").order("utility_type").order("label"),
     sb.from("utility_bills").select("*").order("bill_year", { ascending: false }).order("bill_month", { ascending: false }),
   ]);
-  if (meterErr || billErr) return;
+  if (meterErr || billErr) {
+    renderBillsNavCount();
+    return;
+  }
   billsState.meters = meterRows || [];
   billsState.bills = billRows || [];
-  const navCount = document.querySelector("#navBillsCount");
-  if (navCount) navCount.textContent = billsState.bills.length || "";
+  renderBillsNavCount();
 }
 
 function getVisibleMeters() {
@@ -5269,13 +5273,42 @@ function formatPctBadge(currentVal, refVal, label) {
   return `<span class="tag ${cls}" style="margin-right:4px;">${label}: ${sign}${pct.toFixed(1)}%</span>`;
 }
 
+function renderMeters() {
+  const tbody = document.querySelector("#meterRows");
+  if (!tbody || !isAdmin()) return;
+
+  const meters = getVisibleMeters();
+  if (!meters.length) {
+    tbody.innerHTML = `<tr><td colspan="5"><div class="empty"><strong>Sayaç yok</strong><p>+ Sayaç ekle ile abone tanımlayın.</p></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = meters
+    .map((m) => {
+      const meta = BILL_TYPES[m.utility_type] || { label: m.utility_type, unit: "" };
+      return `
+        <tr>
+          <td><strong>${escapeHtml(getSchoolNameById(m.school_id))}</strong></td>
+          <td>${escapeHtml(m.label)}</td>
+          <td>${escapeHtml(meta.label)} (${escapeHtml(meta.unit)})</td>
+          <td>${escapeHtml(m.subscriber_no || "—")}</td>
+          <td class="actions-cell">
+            <div class="row-actions">
+              <button class="small-button" type="button" data-meter-action="edit" data-id="${m.id}">Düzenle</button>
+              <button class="small-button danger" type="button" data-meter-action="delete" data-id="${m.id}">Sil</button>
+            </div>
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
 function renderBills() {
   if (!isAdmin()) return;
   const summaryEl = document.querySelector("#billsSummary");
   const aggEl = document.querySelector("#billAggregateRows");
   const rowsEl = document.querySelector("#billRows");
   const yearFilter = document.querySelector("#billYearFilter");
-  const navCount = document.querySelector("#navBillsCount");
   if (!summaryEl || !rowsEl) return;
 
   const typeVal = document.querySelector("#billTypeFilter")?.value || "all";
@@ -5300,7 +5333,8 @@ function renderBills() {
     return true;
   });
 
-  if (navCount) navCount.textContent = allSchoolBills.length || "";
+  renderBillsNavCount();
+  renderMeters();
 
   // 1) Toplu gider özeti (üst kartlar)
   const totalTl = filtered.reduce((s, b) => s + Number(b.amount || 0), 0);
