@@ -97,6 +97,13 @@
             </span>
             <em class="nav-count" id="navPgReportCount"></em>
           </button>
+          <button class="nav-item" type="button" data-view="bills" id="navBills" hidden>
+            <span class="nav-label">
+              <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M11 2L4.5 11H10l-1 7 6.5-9H10l1-7z" /></svg>
+              Faturalar
+            </span>
+            <em class="nav-count" id="navBillsCount"></em>
+          </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -414,6 +421,61 @@
 
           <div id="pgMonthlyReportBlocks" class="pg-statement-stack"></div>
         </section>
+
+        <section class="panel hidden" id="billsView" aria-label="Faturalar">
+          <div class="panel-header">
+            <div>
+              <h2>Elektrik, Su ve Doğalgaz Faturaları</h2>
+              <p>Okul ve sayaç bazlı tüketim (kWh / m³), birim fiyat ve yaz/kış karşılaştırması.</p>
+            </div>
+            <div class="panel-tools">
+              <label class="field-inline">
+                <span>Tür</span>
+                <select id="billTypeFilter" aria-label="Fatura türü">
+                  <option value="all">Tümü</option>
+                  <option value="electricity">Elektrik (kWh)</option>
+                  <option value="water">Su (m³)</option>
+                  <option value="gas">Doğalgaz (m³)</option>
+                </select>
+              </label>
+              <label class="field-inline">
+                <span>Mevsim</span>
+                <select id="billSeasonFilter" aria-label="Mevsim filtresi">
+                  <option value="all">Tümü</option>
+                  <option value="winter">Kış (Ara–Şub)</option>
+                  <option value="summer">Yaz (Haz–Ağu)</option>
+                  <option value="shoulder">Geçiş (Diğer)</option>
+                </select>
+              </label>
+              <label class="field-inline">
+                <span>Yıl</span>
+                <select id="billYearFilter" aria-label="Yıl filtresi"></select>
+              </label>
+              <button class="ghost-button" type="button" id="openMeterModalBtn">+ Sayaç ekle</button>
+              <button class="primary-button" type="button" id="openBillModalBtn">+ Fatura ekle</button>
+            </div>
+          </div>
+
+          <div class="summary-strip" id="billsSummary"></div>
+
+          <div class="table-wrap" style="margin-bottom: 18px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Dönem / Mevsim</th>
+                  <th>Okul / Sayaç</th>
+                  <th>Tür</th>
+                  <th class="num">Tüketim</th>
+                  <th class="num">Tutar</th>
+                  <th class="num">Birim Fiyat</th>
+                  <th>Karşılaştırma (Önceki Ay / Geçen Yıl Aynı Ay)</th>
+                  <th aria-label="İşlemler"></th>
+                </tr>
+              </thead>
+              <tbody id="billRows"></tbody>
+            </table>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -723,6 +785,101 @@
         <div class="modal-actions end">
           <button class="ghost-button" type="button" id="cancelPgPaymentBtn">Vazgeç</button>
           <button class="primary-button" type="submit">Ödemeyi kaydet ve dekont al</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="meterModal">
+      <form method="dialog" class="modal-card compact" id="meterForm">
+        <div class="modal-header">
+          <div>
+            <h2 id="meterModalTitle">Sayaç / Abonelik ekle</h2>
+            <p>Aynı okulda birden fazla elektrik, su veya doğalgaz sayacı tanımlayabilirsiniz.</p>
+          </div>
+          <button class="icon-button" type="button" id="closeMeterModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="meterId" />
+        <label>
+          Okul / Şube
+          <select id="meterSchool" required></select>
+        </label>
+        <label>
+          Fatura türü
+          <select id="meterType" required>
+            <option value="electricity">Elektrik (kWh)</option>
+            <option value="water">Su (m³)</option>
+            <option value="gas">Doğalgaz (m³)</option>
+          </select>
+        </label>
+        <label>
+          Sayaç / Abonelik adı
+          <input id="meterLabel" required placeholder="Örn: Ana Bina Kombi, Bahçe Su" autocomplete="off" />
+        </label>
+        <label>
+          Abone no (isteğe bağlı)
+          <input id="meterSubscriberNo" placeholder="Örn: 123456789" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions">
+          <button class="danger-button" type="button" id="deleteMeterBtn" hidden>Sayacı sil</button>
+          <div>
+            <button class="ghost-button" type="button" id="cancelMeterBtn">Vazgeç</button>
+            <button class="primary-button" type="submit">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="billModal">
+      <form method="dialog" class="modal-card compact" id="billForm">
+        <div class="modal-header">
+          <div>
+            <h2 id="billModalTitle">Fatura ekle</h2>
+            <p>Dönem ayına göre yaz/kış mevsimi otomatik atanır, birim fiyat hesaplanır.</p>
+          </div>
+          <button class="icon-button" type="button" id="closeBillModal" aria-label="Kapat">&times;</button>
+        </div>
+
+        <input type="hidden" id="billId" />
+        <label>
+          Sayaç / Abonelik
+          <select id="billMeterId" required></select>
+        </label>
+        <div class="form-grid">
+          <label>
+            Yıl
+            <input id="billYear" type="number" min="2020" max="2100" required />
+          </label>
+          <label>
+            Ay
+            <select id="billMonth" required></select>
+          </label>
+        </div>
+        <div class="form-grid">
+          <label>
+            <span id="billConsumptionLabel">Tüketim (kWh / m³)</span>
+            <input id="billConsumption" type="number" step="0.01" min="0" required placeholder="0" />
+          </label>
+          <label>
+            Fatura tutarı (₺)
+            <div class="input-affix">
+              <input id="billAmount" required type="text" inputmode="decimal" data-money placeholder="0" />
+              <span>₺</span>
+            </div>
+          </label>
+        </div>
+        <label>
+          Not (isteğe bağlı)
+          <input id="billNote" placeholder="Örn: Kombi bakımı sonrası, soğuk hava dalgası" autocomplete="off" />
+        </label>
+
+        <div class="modal-actions">
+          <button class="danger-button" type="button" id="deleteBillBtn" hidden>Faturayı sil</button>
+          <div>
+            <button class="ghost-button" type="button" id="cancelBillBtn">Vazgeç</button>
+            <button class="primary-button" type="submit">Kaydet</button>
+          </div>
         </div>
       </form>
     </dialog>
