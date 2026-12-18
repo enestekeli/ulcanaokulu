@@ -5280,12 +5280,12 @@ function formatPctBadge(currentVal, refVal, label) {
   const cls = pct > 10 ? "late" : pct < -5 ? "now" : "";
   return `<span class="tag ${cls}" style="margin-right:4px;">${label}: ${sign}${pct.toFixed(1)}%</span>`;
 }
-
 function formatDeltaPill(currentVal, refVal, label) {
   if (!Number.isFinite(refVal) || refVal <= 0 || !Number.isFinite(currentVal)) return "";
   const pct = ((currentVal - refVal) / refVal) * 100;
-  const dir = pct > 0.4 ? "up" : pct < -0.4 ? "down" : "";
-  const arrow = pct > 0.4 ? "▲" : pct < -0.4 ? "▼" : "•";
+  if (Math.abs(pct) < 0.05) return "";
+  const dir = pct > 0 ? "up" : "down";
+  const arrow = pct > 0 ? "▲" : "▼";
   const sign = pct > 0 ? "+" : "";
   return `<span class="delta-pill ${dir}">${arrow} ${label}: ${sign}${pct.toFixed(1)}%</span>`;
 }
@@ -5356,7 +5356,7 @@ function renderBillCompareCards(filtered, allSchoolBills) {
       ].filter(Boolean).join("");
 
       return `
-        <article class="bill-compare-card">
+        <article class="bill-compare-card" data-type="${escapeHtml(bill.utility_type)}">
           <div class="bill-compare-head">
             <div>
               <strong>${escapeHtml(meter.label || "Sayaç")} · ${escapeHtml(meta.label)}</strong>
@@ -5378,7 +5378,7 @@ function renderBillCompareCards(filtered, allSchoolBills) {
           </div>
 
           <div class="bill-delta-row">
-            ${pills || `<span class="muted" style="font-size:12px;">Karşılaştırma için henüz ek dönem yok</span>`}
+            ${pills || `<span class="muted" style="font-size:12px;">Belirgin değişim yok</span>`}
           </div>
         </article>`;
     })
@@ -5414,6 +5414,7 @@ function renderMeters() {
     })
     .join("");
 }
+
 function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
   const host = document.querySelector("#billsMonthlyMatrix");
   if (!host) return;
@@ -5430,21 +5431,12 @@ function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
     const m = Number(bill.bill_month);
     const key = `${y}-${String(m).padStart(2, "0")}`;
     if (!monthGroups.has(key)) {
-      monthGroups.set(key, {
-        key,
-        year: y,
-        month: m,
-        season: bill.season || getSeasonFromMonth(m),
-        bills: [],
-      });
+      monthGroups.set(key, { key, year: y, month: m, season: bill.season || getSeasonFromMonth(m), bills: [] });
     }
     monthGroups.get(key).bills.push(bill);
   });
 
-  const orderedMonths = [...monthGroups.values()].sort(
-    (a, b) => b.year - a.year || b.month - a.month
-  );
-
+  const orderedMonths = [...monthGroups.values()].sort((a, b) => b.year - a.year || b.month - a.month);
   const schoolIds = [
     ...new Set([
       ...getVisibleMeters().map((m) => Number(m.school_id)),
@@ -5453,9 +5445,16 @@ function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
   ].sort((a, b) => a - b);
 
   host.innerHTML = orderedMonths
-    .map((group) => {
+    .map((group, idx) => {
       const monthName = monthNames[group.month - 1] || group.month;
       const monthTotalTl = group.bills.reduce((s, b) => s + Number(b.amount || 0), 0);
+
+      const prevGroup = orderedMonths[idx + 1];
+      const prevMonthTotalTl = prevGroup
+        ? prevGroup.bills.reduce((s, b) => s + Number(b.amount || 0), 0)
+        : 0;
+      const monthDeltaPill = formatDeltaPill(monthTotalTl, prevMonthTotalTl, "Önceki ay");
+
       const cellMap = new Map();
       group.bills.forEach((b) => {
         const cellKey = `${Number(b.school_id)}:${b.utility_type}`;
@@ -5486,12 +5485,14 @@ function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
                     Number(x.bill_month) === prevMonth
                 )
                 .reduce((s, b) => s + Number(b.consumption || 0), 0);
-              const deltaHtml = prevCons > 0 && sumCons > 0 ? formatDeltaPill(sumCons, prevCons, "Önceki ay") : "";
+              const deltaHtml = formatDeltaPill(sumCons, prevCons, "Önceki ay");
 
               const meterSummary = list
                 .map((b) => {
-                  const lbl = meterMap.get(b.meter_id)?.label || "Sayaç";
-                  return `${lbl}: ${Number(b.consumption).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${meta.unit}`;
+                  const m = meterMap.get(b.meter_id);
+                  const lbl = m?.label || "Sayaç";
+                  const sub = m?.subscriber_no ? ` (${m.subscriber_no})` : "";
+                  return `${lbl}${sub}: ${Number(b.consumption).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${meta.unit}`;
                 })
                 .join(" · ");
 
@@ -5501,10 +5502,8 @@ function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
                     <strong>${currency(sumTl)}</strong>
                     <span class="muted">${sumCons.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${escapeHtml(meta.unit)}</span>
                   </div>
-                  <div class="bill-matrix-sub">
-                    Ort. ${avgUnit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺/${escapeHtml(meta.unit)}
-                  </div>
-                  ${deltaHtml ? `<div class="bill-delta-row" style="margin-top:5px;">${deltaHtml}</div>` : ""}
+                  <div class="bill-matrix-sub">Ort. ${avgUnit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺/${escapeHtml(meta.unit)}</div>
+                  ${deltaHtml ? `<div class="bill-delta-row" style="margin-top:6px;">${deltaHtml}</div>` : ""}
                   <div class="bill-matrix-sub" title="${escapeHtml(meterSummary)}">${escapeHtml(meterSummary)}</div>
                   <button class="small-button bill-matrix-btn" type="button" data-bill-action="edit" data-id="${list[0].id}">
                     ${list.length > 1 ? `Düzenle (${list.length})` : "Düzenle"}
@@ -5528,7 +5527,10 @@ function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
               <strong>${escapeHtml(monthName)} ${group.year}</strong>
               <span class="muted" style="margin-left:8px;">${escapeHtml(SEASON_LABELS[group.season] || group.season)}</span>
             </div>
-            <strong>${currency(monthTotalTl)}</strong>
+            <div class="bill-month-head-right">
+              ${monthDeltaPill}
+              <strong>${currency(monthTotalTl)}</strong>
+            </div>
           </div>
           <div class="bill-month-matrix-wrap">
             <table class="bill-matrix-table">
