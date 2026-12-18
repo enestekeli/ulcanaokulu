@@ -1,6 +1,18 @@
 begin;
 set local lock_timeout = '10s';
 
+-- 0. updated_at fonksiyonu yoksa olustur (trigger hatasini onler)
+create or replace function public.touch_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
 -- 1. Okul bazli sayac / abonelik tanimlari (bir okulda birden fazla olabilir)
 create table if not exists public.utility_meters (
   id             uuid primary key default gen_random_uuid(),
