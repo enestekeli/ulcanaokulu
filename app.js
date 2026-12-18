@@ -751,8 +751,8 @@ function renderBillsNavCount() {
 }
 
 function renderMetrics() {
-  renderBillCompareCards(filtered, allSchoolBills);
-  renderBillsMonthlyMatrix(filtered, allSchoolBills);
+  const visibleStudents = getVisibleStudents();
+  const visibleReceipts = getVisibleReceipts();
 
   
 
