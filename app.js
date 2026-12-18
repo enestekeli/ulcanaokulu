@@ -5135,11 +5135,29 @@ function bindEvents() {
     document.querySelector(sel)?.addEventListener("change", renderBills);
   });
 
-  document.body.addEventListener("click", (event) => {
+ document.body.addEventListener("click", (event) => {
     const billBtn = event.target.closest("button[data-bill-action='edit']");
     if (billBtn) {
       const found = billsState.bills.find((b) => b.id === billBtn.dataset.id);
       if (found) openBillModal(found);
+      return;
+    }
+
+    const meterEditBtn = event.target.closest("button[data-meter-action='edit']");
+    if (meterEditBtn) {
+      const found = billsState.meters.find((m) => m.id === meterEditBtn.dataset.id);
+      if (found) openMeterModal(found);
+      return;
+    }
+
+    const meterDeleteBtn = event.target.closest("button[data-meter-action='delete']");
+    if (meterDeleteBtn) {
+      const meterId = meterDeleteBtn.dataset.id;
+      const meterIdInput = document.querySelector("#meterId");
+      if (meterIdInput && meterId) {
+        meterIdInput.value = meterId;
+      }
+      runAction(deleteMeter, { write: true })(event);
     }
   });
 
