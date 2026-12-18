@@ -5447,10 +5447,27 @@ function openMeterModal(existing = null) {
   schoolSel.innerHTML = schools.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
 
   document.querySelector("#meterForm").reset();
+  const titleEl = document.querySelector("#meterModalTitle");
+  if (titleEl) {
+    titleEl.textContent = existing ? "Sayaç / Abonelik düzenle" : "Sayaç / Abonelik ekle";
+  }
+
+  const utilityType = existing?.utility_type || "electricity";
   document.querySelector("#meterId").value = existing?.id || "";
-  document.querySelector("#meterSchool").value = String(existing?.school_id ?? (state.selectedSchool !== "all" ? state.selectedSchool : schools[0].id));
-  document.querySelector("#meterType").value = existing?.utility_type || "electricity";
-  document.querySelector("#meterLabel").value = existing?.label || "";
+  document.querySelector("#meterSchool").value = String(
+    existing?.school_id ?? (state.selectedSchool !== "all" ? state.selectedSchool : schools[0].id)
+  );
+  document.querySelector("#meterType").value = utilityType;
+  const labelEl = document.querySelector("#meterLabel");
+  if (labelEl) {
+    const placeholders = {
+      electricity: "Örn: Ana Bina Elektrik, Bahçe Pano",
+      water: "Örn: Ana Bina Su, Mutfak Sayaç",
+      gas: "Örn: Ana Bina Kombi, Kazan Dairesi",
+    };
+    labelEl.placeholder = placeholders[utilityType] || "Sayaç adı";
+    labelEl.value = existing?.label || "";
+  }
   document.querySelector("#meterSubscriberNo").value = existing?.subscriber_no || "";
   document.querySelector("#deleteMeterBtn").hidden = !existing;
   modal.showModal();
