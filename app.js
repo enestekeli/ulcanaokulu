@@ -5534,43 +5534,5 @@ async function init() {
   bindEvents();
   await openGate();
 }
-#billsView .summary-strip,
-.summary-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-#billsView .stat-card,
-.stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 10px;
-  background: var(--surface, #ffffff);
-}
-
-#billsView .stat-card span,
-.stat-card span {
-  font-size: 12px;
-  color: var(--muted, #596273);
-}
-
-#billsView .stat-card strong,
-.stat-card strong {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text, #151922);
-}
-
-@media (max-width: 900px) {
-  #billsView .summary-strip,
-  .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 init();
