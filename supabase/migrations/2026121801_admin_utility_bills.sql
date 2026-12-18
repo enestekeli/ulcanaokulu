@@ -10,10 +10,13 @@ create table if not exists public.utility_meters (
   subscriber_no  text not null default '',
   unit           text not null check (unit in ('kWh', 'm3')),
   active         boolean not null default true,
-  created_by     uuid references auth.users(id),
+  created_by     uuid default auth.uid() references auth.users(id),
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
+
+alter table public.utility_meters
+  alter column created_by set default auth.uid();
 
 create index if not exists idx_utility_meters_school on public.utility_meters(school_id, utility_type);
 
@@ -34,14 +37,45 @@ create table if not exists public.utility_bills (
   due_date       date,
   paid_at        date,
   note           text not null default '',
-  created_by     uuid references auth.users(id),
+  created_by     uuid default auth.uid() references auth.users(id),
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
   unique (meter_id, bill_year, bill_month)
 );
 
+alter table public.utility_bills
+  alter column created_by set default auth.uid();
+
 create index if not exists idx_utility_bills_lookup
   on public.utility_bills(school_id, utility_type, bill_year, bill_month);
+
+-- Fatura kaydindaki okul ve turu sayacla eslestir
+create or replace function public.sync_utility_bill_meter_meta()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_meter public.utility_meters;
+begin
+  select * into v_meter
+    from public.utility_meters
+   where id = new.meter_id;
+
+  if not found then
+    raise exception 'Sayac bulunamadi: %', new.meter_id using errcode = '23503';
+  end if;
+
+  new.school_id := v_meter.school_id;
+  new.utility_type := v_meter.utility_type;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_utility_bills_meter_meta on public.utility_bills;
+create trigger trg_utility_bills_meter_meta
+  before insert or update on public.utility_bills
+  for each row execute function public.sync_utility_bill_meter_meta();
 
 -- updated_at tetikleyicileri
 drop trigger if exists trg_utility_meters_touch on public.utility_meters;
