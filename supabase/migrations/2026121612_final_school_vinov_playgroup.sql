@@ -1,11 +1,17 @@
 begin;
 set local lock_timeout = '10s';
 
--- 1. Sirket cari tablosu (vendor_debts) kaldirilir
-drop policy if exists vendor_debts_select on public.vendor_debts;
-drop policy if exists vendor_debts_write on public.vendor_debts;
-drop index if exists public.idx_vendor_debts_school;
-drop table if exists public.vendor_debts cascade;
+-- 1. Sirket cari tablosu (vendor_debts) varsa guvenli temizle
+do $$
+begin
+  if to_regclass('public.vendor_debts') is not null then
+    execute 'drop policy if exists vendor_debts_select on public.vendor_debts';
+    execute 'drop policy if exists vendor_debts_write on public.vendor_debts';
+    execute 'drop index if exists public.idx_vendor_debts_school';
+    execute 'drop table if exists public.vendor_debts cascade';
+  end if;
+end
+$$;
 
 -- 2. Ogrencilerde Vinovlu bayragi
 alter table public.students
@@ -28,6 +34,30 @@ begin
     return jsonb_build_object('reason', 'disabled');
   end if;
 
+  select * into v_profile from public.profiles where id = auth.uid();
+  if not coalesce(v_profile.active, false) or v_profile.school_id is null then
+    return jsonb_build_object('reason', 'inactive');
+  end if;
+
+  v_revision := auth.uid()::text || ':' || public.sync_version();
+  v_result := jsonb_build_object(
+    'ok', true,
+    'role', v_profile.role,
+    'school_id', v_profile.school_id,
+    'revision', v_revision
+  );
+
+  if not p_data or p_revision = v_revision then
+    return v_result;
+  end if;
+
+  return v_result || jsonb_build_object('rows', jsonb_build_object(
+    'students', coalesce((select jsonb_agg(s order by s.name, s.id) from public.students s), '[]'::jsonb),
+    'installments', coalesce((select jsonb_agg(i order by i.id) from public.installments i), '[]'::jsonb),
+    'payments', coalesce((select jsonb_agg(p order by p.created_at desc, p.id) from public.payments p), '[]'::jsonb),
+    'paymentLines', coalesce((select jsonb_agg(l order by l.id) from public.payment_lines l), '[]'::jsonb)
+  ));
+end $$;
   select * into v_profile from public.profiles where id = auth.uid();
   if not coalesce(v_profile.active, false) or v_profile.school_id is null then
     return jsonb_build_object('reason', 'inactive');
