@@ -5415,7 +5415,6 @@ function renderMeters() {
     })
     .join("");
 }
-
 function renderBills() {
   if (!isAdmin()) return;
   const summaryEl = document.querySelector("#billsSummary");
@@ -5449,6 +5448,7 @@ function renderBills() {
   renderBillsNavCount();
   renderMeters();
   renderBillCompareCards(filtered, allSchoolBills);
+  renderBillsMonthlyMatrix(filtered, allSchoolBills);
 
   // 1) Toplu gider özeti (üst kartlar)
   const totalTl = filtered.reduce((s, b) => s + Number(b.amount || 0), 0);
@@ -5584,7 +5584,6 @@ function renderBills() {
     })
     .join("");
 }
-
 function openMeterModal(existing = null) {
   if (!isAdmin()) return;
   const modal = document.querySelector("#meterModal");
