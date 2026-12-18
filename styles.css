@@ -1960,6 +1960,264 @@ fieldset:last-of-type .form-grid {
   text-align: right;
 }
 
+/* ---------------------------------------------- faturalar (özet, matris, kartlar) */
+
+#billsView .summary-strip,
+.summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+#billsView .stat-card,
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+#billsView .stat-card span,
+.stat-card span {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+#billsView .stat-card strong,
+.stat-card strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.bills-section-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+#billsView .bills-type-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 14px 0 18px;
+}
+
+#billsView .bill-type-card {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#billsView .bill-type-card[data-type="electricity"] { border-top: 3px solid #d97706; }
+#billsView .bill-type-card[data-type="water"]       { border-top: 3px solid #0284c7; }
+#billsView .bill-type-card[data-type="gas"]         { border-top: 3px solid #dc2626; }
+
+#billsView .bills-matrix-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+#billsView .bill-month-matrix-card {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+#billsView .bill-month-matrix-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  background: var(--panel-alt);
+  border-bottom: 1px solid var(--line);
+}
+
+#billsView .bill-month-matrix-head strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+#billsView .bill-month-matrix-wrap {
+  overflow-x: auto;
+}
+
+#billsView .bill-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 780px;
+}
+
+#billsView .bill-matrix-table th,
+#billsView .bill-matrix-table td {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  vertical-align: top;
+}
+
+#billsView .bill-matrix-table th:last-child,
+#billsView .bill-matrix-table td:last-child {
+  border-right: 0;
+}
+
+#billsView .bill-matrix-table thead th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  background: var(--panel);
+}
+
+#billsView .bill-matrix-school {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  width: 150px;
+  background: var(--panel-alt);
+}
+
+#billsView .bill-matrix-cell {
+  min-width: 210px;
+}
+
+#billsView .bill-matrix-cell.empty {
+  color: var(--ink-3);
+  text-align: center;
+  vertical-align: middle;
+  font-size: 13px;
+}
+
+#billsView .bill-matrix-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+#billsView .bill-matrix-line strong {
+  font-size: 14px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+#billsView .bill-matrix-sub {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  margin-top: 4px;
+}
+
+#billsView .bill-matrix-btn {
+  margin-top: 8px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+}
+
+#billsView .bills-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+#billsView .bill-compare-card {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 15px 16px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+#billsView .bill-compare-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+#billsView .bill-compare-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+}
+
+#billsView .bill-compare-metrics span {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+#billsView .bill-compare-metrics strong {
+  font-size: 13.5px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+#billsView .season-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: #edeae4;
+  overflow: hidden;
+}
+
+#billsView .season-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: 999px;
+}
+
+#billsView .bill-delta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#billsView .delta-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--panel-alt);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+}
+
+#billsView .delta-pill.up {
+  background: var(--bad-bg);
+  color: var(--bad);
+  border-color: var(--bad-line);
+}
+
+#billsView .delta-pill.down {
+  background: var(--good-bg);
+  color: var(--good);
+  border-color: var(--good-line);
+}
+
 /* ---------------------------------------------- duyarlı */
 
 @media (max-width: 1080px) {
@@ -1994,6 +2252,11 @@ fieldset:last-of-type .form-grid {
 }
 
 @media (max-width: 900px) {
+  #billsView .summary-strip,
+  .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .app-shell {
     grid-template-columns: 1fr;
   }
@@ -2618,318 +2881,4 @@ fieldset:last-of-type .form-grid {
 .operation-status span {
   overflow-wrap: anywhere;
   min-width: 0;
-}
-#billsView .summary-strip,
-.summary-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-#billsView .stat-card,
-.stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 10px;
-  background: var(--surface, #ffffff);
-}
-
-#billsView .stat-card span,
-.stat-card span {
-  font-size: 12px;
-  color: var(--muted, #596273);
-}
-
-#billsView .stat-card strong,
-.stat-card strong {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text, #151922);
-}
-
-.bills-section-title {
-  margin: 18px 0 8px;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text, #151922);
-}
-
-@media (max-width: 900px) {
-  #billsView .summary-strip,
-  .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-   .bills-type-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
-  margin: 14px 0 18px;
-}
-
-.bill-type-card {
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 12px;
-  padding: 14px 16px;
-  background: var(--surface, #fff);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.bill-type-card[data-type="electricity"] { border-top: 3px solid #d97706; }
-.bill-type-card[data-type="water"]       { border-top: 3px solid #0284c7; }
-.bill-type-card[data-type="gas"]         { border-top: 3px solid #dc2626; }
-
-.bills-compare-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
-}
-
-.bill-compare-card {
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 12px;
-  padding: 16px;
-  background: var(--surface, #fff);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.bill-compare-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.bill-compare-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--surface-alt, #f8fafc);
-}
-
-.bill-compare-metrics span { display: block; font-size: 11px; color: #64748b; }
-.bill-compare-metrics strong { font-size: 14px; }
-
-.bill-delta-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.delta-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
-}
-.delta-pill.up   { background: #fee2e2; color: #991b1b; }
-.delta-pill.down { background: #dcfce7; color: #166534; }
-
-.season-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: #e2e8f0;
-  overflow: hidden;
-}
-.season-bar > i {
-  display: block;
-  height: 100%;
-  background: #1b365d;
-  border-radius: 999px;
-}
-   .bills-type-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
-  margin: 14px 0 18px;
-}
-
-.bill-type-card {
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 12px;
-  padding: 14px 16px;
-  background: var(--surface, #fff);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.bill-type-card[data-type="electricity"] { border-top: 3px solid #d97706; }
-.bill-type-card[data-type="water"]       { border-top: 3px solid #0284c7; }
-.bill-type-card[data-type="gas"]         { border-top: 3px solid #dc2626; }
-
-.bills-compare-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
-}
-
-.bill-compare-card {
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 12px;
-  padding: 16px;
-  background: var(--surface, #fff);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.bill-compare-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.bill-compare-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--surface-alt, #f8fafc);
-}
-
-.bill-compare-metrics span { display: block; font-size: 11px; color: #64748b; }
-.bill-compare-metrics strong { font-size: 14px; }
-
-.bill-delta-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.delta-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
-}
-.delta-pill.up   { background: #fee2e2; color: #991b1b; }
-.delta-pill.down { background: #dcfce7; color: #166534; }
-
-.season-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: #e2e8f0;
-  overflow: hidden;
-}
-.season-bar > i {
-  display: block;
-  height: 100%;
-  background: #1b365d;
-  border-radius: 999px;
-}
-
-.bills-matrix-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 20px;
-}
-
-.bill-month-matrix-card {
-  border: 1px solid var(--border, #d8dde6);
-  border-radius: 12px;
-  background: var(--surface, #fff);
-  overflow: hidden;
-}
-
-.bill-month-matrix-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--surface-alt, #f8fafc);
-  border-bottom: 1px solid var(--border, #d8dde6);
-}
-
-.bill-month-matrix-head strong {
-  font-size: 15px;
-}
-
-.bill-month-matrix-wrap {
-  overflow-x: auto;
-}
-
-.bill-matrix-table {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 780px;
-}
-
-.bill-matrix-table th,
-.bill-matrix-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border, #e2e8f0);
-  border-right: 1px solid var(--border, #e2e8f0);
-  vertical-align: top;
-}
-
-.bill-matrix-table th:last-child,
-.bill-matrix-table td:last-child {
-  border-right: 0;
-}
-
-.bill-matrix-table thead th {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: #475569;
-  background: #f8fafc;
-}
-
-.bill-matrix-school {
-  font-weight: 700;
-  white-space: nowrap;
-  width: 140px;
-}
-
-.bill-matrix-cell {
-  min-width: 195px;
-}
-
-.bill-matrix-cell.empty {
-  color: #94a3b8;
-  font-size: 12.5px;
-}
-
-.bill-matrix-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.bill-matrix-line + .bill-matrix-line {
-  margin-top: 4px;
-}
-
-.bill-matrix-sub {
-  font-size: 11.5px;
-  color: #64748b;
-  margin-top: 4px;
-}
-
-.bill-matrix-btn {
-  margin-top: 6px;
-  padding: 2px 8px;
-  font-size: 11.5px;
-}
 }
