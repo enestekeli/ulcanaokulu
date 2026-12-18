@@ -5414,6 +5414,140 @@ function renderMeters() {
     })
     .join("");
 }
+function renderBillsMonthlyMatrix(filtered, allSchoolBills) {
+  const host = document.querySelector("#billsMonthlyMatrix");
+  if (!host) return;
+
+  if (!filtered.length) {
+    host.innerHTML = `<div class="empty"><strong>Aylık matris için kayıt yok</strong><p>Seçili filtrelerde fatura bulunmuyor.</p></div>`;
+    return;
+  }
+
+  const meterMap = new Map(billsState.meters.map((m) => [m.id, m]));
+  const monthGroups = new Map();
+  filtered.forEach((bill) => {
+    const y = Number(bill.bill_year);
+    const m = Number(bill.bill_month);
+    const key = `${y}-${String(m).padStart(2, "0")}`;
+    if (!monthGroups.has(key)) {
+      monthGroups.set(key, {
+        key,
+        year: y,
+        month: m,
+        season: bill.season || getSeasonFromMonth(m),
+        bills: [],
+      });
+    }
+    monthGroups.get(key).bills.push(bill);
+  });
+
+  const orderedMonths = [...monthGroups.values()].sort(
+    (a, b) => b.year - a.year || b.month - a.month
+  );
+
+  const schoolIds = [
+    ...new Set([
+      ...getVisibleMeters().map((m) => Number(m.school_id)),
+      ...filtered.map((b) => Number(b.school_id)),
+    ]),
+  ].sort((a, b) => a - b);
+
+  host.innerHTML = orderedMonths
+    .map((group) => {
+      const monthName = monthNames[group.month - 1] || group.month;
+      const monthTotalTl = group.bills.reduce((s, b) => s + Number(b.amount || 0), 0);
+      const cellMap = new Map();
+      group.bills.forEach((b) => {
+        const cellKey = `${Number(b.school_id)}:${b.utility_type}`;
+        if (!cellMap.has(cellKey)) cellMap.set(cellKey, []);
+        cellMap.get(cellKey).push(b);
+      });
+
+      const bodyRows = schoolIds
+        .map((schoolId) => {
+          const typeCells = ["electricity", "water", "gas"]
+            .map((typeKey) => {
+              const meta = BILL_TYPES[typeKey] || { label: typeKey, unit: "" };
+              const list = cellMap.get(`${schoolId}:${typeKey}`) || [];
+              if (!list.length) return `<td class="bill-matrix-cell empty">—</td>`;
+
+              const sumTl = list.reduce((s, b) => s + Number(b.amount || 0), 0);
+              const sumCons = list.reduce((s, b) => s + Number(b.consumption || 0), 0);
+              const avgUnit = sumCons > 0 ? sumTl / sumCons : 0;
+
+              const prevMonth = group.month === 1 ? 12 : group.month - 1;
+              const prevYear = group.month === 1 ? group.year - 1 : group.year;
+              const prevCons = allSchoolBills
+                .filter(
+                  (x) =>
+                    Number(x.school_id) === schoolId &&
+                    x.utility_type === typeKey &&
+                    Number(x.bill_year) === prevYear &&
+                    Number(x.bill_month) === prevMonth
+                )
+                .reduce((s, b) => s + Number(b.consumption || 0), 0);
+              const deltaHtml = prevCons > 0 && sumCons > 0 ? formatDeltaPill(sumCons, prevCons, "Önceki ay") : "";
+
+              const meterSummary = list
+                .map((b) => {
+                  const lbl = meterMap.get(b.meter_id)?.label || "Sayaç";
+                  return `${lbl}: ${Number(b.consumption).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${meta.unit}`;
+                })
+                .join(" · ");
+
+              return `
+                <td class="bill-matrix-cell">
+                  <div class="bill-matrix-line">
+                    <strong>${currency(sumTl)}</strong>
+                    <span class="muted">${sumCons.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${escapeHtml(meta.unit)}</span>
+                  </div>
+                  <div class="bill-matrix-sub">
+                    Ort. ${avgUnit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺/${escapeHtml(meta.unit)}
+                  </div>
+                  ${deltaHtml ? `<div class="bill-delta-row" style="margin-top:5px;">${deltaHtml}</div>` : ""}
+                  <div class="bill-matrix-sub" title="${escapeHtml(meterSummary)}">${escapeHtml(meterSummary)}</div>
+                  <button class="small-button bill-matrix-btn" type="button" data-bill-action="edit" data-id="${list[0].id}">
+                    ${list.length > 1 ? `Düzenle (${list.length})` : "Düzenle"}
+                  </button>
+                </td>`;
+            })
+            .join("");
+
+          return `
+            <tr>
+              <td class="bill-matrix-school">${escapeHtml(getSchoolNameById(schoolId))}</td>
+              ${typeCells}
+            </tr>`;
+        })
+        .join("");
+
+      return `
+        <article class="bill-month-matrix-card">
+          <div class="bill-month-matrix-head">
+            <div>
+              <strong>${escapeHtml(monthName)} ${group.year}</strong>
+              <span class="muted" style="margin-left:8px;">${escapeHtml(SEASON_LABELS[group.season] || group.season)}</span>
+            </div>
+            <strong>${currency(monthTotalTl)}</strong>
+          </div>
+          <div class="bill-month-matrix-wrap">
+            <table class="bill-matrix-table">
+              <thead>
+                <tr>
+                  <th>Okul</th>
+                  <th>Elektrik (kWh)</th>
+                  <th>Su (m³)</th>
+                  <th>Doğalgaz (m³)</th>
+                </tr>
+              </thead>
+              <tbody>${bodyRows}</tbody>
+            </table>
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
 function renderBills() {
   if (!isAdmin()) return;
   const summaryEl = document.querySelector("#billsSummary");
