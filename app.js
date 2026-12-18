@@ -2856,8 +2856,10 @@ async function refreshFromStore({ force = false } = {}) {
     refreshFailures = 0;
     apply(result);
     if (result.changed || (isAdmin() && !billsState.bills.length)) {
-      await syncPlaygroupFromSupabase({ migrateLocalIfEmpty: false });
-      await syncBillsFromSupabase();
+      await Promise.allSettled([
+        syncPlaygroupFromSupabase({ migrateLocalIfEmpty: false }),
+        syncBillsFromSupabase(),
+      ]);
       render();
       if (els.monthsModal?.open) openMonthsModal(els.monthsModal.dataset.studentId);
     }
@@ -2898,9 +2900,12 @@ function startSync() {
 async function startApp() {
   try {
     apply(await store.load());
+    render();
     await normalizeData();
-    await syncPlaygroupFromSupabase();
-    await syncBillsFromSupabase();
+    await Promise.allSettled([
+      syncPlaygroupFromSupabase(),
+      syncBillsFromSupabase(),
+    ]);
     startSync();
   } catch (error) {
     blockScreen(error.gate || { reason: "offline" });
@@ -3027,6 +3032,7 @@ async function openGate() {
     state.selectedSchool = String(state.schoolId);
   }
   syncCurrentUserFromSession(session);
+  applyPermissions();
   if (els.gate) els.gate.hidden = true;
   if (els.appShell) els.appShell.hidden = false;
   await startApp();
@@ -5273,6 +5279,110 @@ function formatPctBadge(currentVal, refVal, label) {
   return `<span class="tag ${cls}" style="margin-right:4px;">${label}: ${sign}${pct.toFixed(1)}%</span>`;
 }
 
+function formatDeltaPill(currentVal, refVal, label) {
+  if (!Number.isFinite(refVal) || refVal <= 0 || !Number.isFinite(currentVal)) return "";
+  const pct = ((currentVal - refVal) / refVal) * 100;
+  const dir = pct > 0.4 ? "up" : pct < -0.4 ? "down" : "";
+  const arrow = pct > 0.4 ? "▲" : pct < -0.4 ? "▼" : "•";
+  const sign = pct > 0 ? "+" : "";
+  return `<span class="delta-pill ${dir}">${arrow} ${label}: ${sign}${pct.toFixed(1)}%</span>`;
+}
+
+function renderBillCompareCards(filtered, allSchoolBills) {
+  const stripEl = document.querySelector("#billsTypeStrip");
+  const gridEl = document.querySelector("#billCompareCards");
+  if (!stripEl || !gridEl) return;
+
+  stripEl.innerHTML = Object.entries(BILL_TYPES)
+    .map(([typeKey, meta]) => {
+      const rows = allSchoolBills.filter((b) => b.utility_type === typeKey);
+      const sumTl = rows.reduce((s, b) => s + Number(b.amount || 0), 0);
+      const sumCons = rows.reduce((s, b) => s + Number(b.consumption || 0), 0);
+      const avgUnit = sumCons > 0 ? sumTl / sumCons : 0;
+      return `
+        <article class="bill-type-card" data-type="${typeKey}">
+          <div class="bill-compare-head">
+            <strong>${escapeHtml(meta.label)}</strong>
+            <span class="muted">${rows.length} fatura</span>
+          </div>
+          <strong style="font-size:18px;">${currency(sumTl)}</strong>
+          <span class="muted" style="font-size:12px;">
+            ${sumCons.toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${escapeHtml(meta.unit)} · ort. ${avgUnit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺
+          </span>
+        </article>`;
+    })
+    .join("");
+
+  if (!filtered.length) {
+    gridEl.innerHTML = "";
+    return;
+  }
+
+  const meterMap = new Map(billsState.meters.map((m) => [m.id, m]));
+  const seasonAvgMap = new Map();
+  allSchoolBills.forEach((b) => {
+    const key = `${b.meter_id}:${b.season}`;
+    const cur = seasonAvgMap.get(key) || { sum: 0, count: 0 };
+    cur.sum += Number(b.consumption || 0);
+    cur.count += 1;
+    seasonAvgMap.set(key, cur);
+  });
+
+  gridEl.innerHTML = filtered
+    .map((bill) => {
+      const meter = meterMap.get(bill.meter_id) || {};
+      const meta = BILL_TYPES[bill.utility_type] || { label: bill.utility_type, unit: "" };
+      const monthName = monthNames[Number(bill.bill_month) - 1] || bill.bill_month;
+
+      const prevMonth = Number(bill.bill_month) === 1 ? 12 : Number(bill.bill_month) - 1;
+      const prevYear = Number(bill.bill_month) === 1 ? Number(bill.bill_year) - 1 : Number(bill.bill_year);
+      const prevBill = billsState.bills.find(
+        (x) => x.meter_id === bill.meter_id && Number(x.bill_year) === prevYear && Number(x.bill_month) === prevMonth
+      );
+      const yoyBill = billsState.bills.find(
+        (x) => x.meter_id === bill.meter_id && Number(x.bill_year) === Number(bill.bill_year) - 1 && Number(x.bill_month) === Number(bill.bill_month)
+      );
+
+      const sStat = seasonAvgMap.get(`${bill.meter_id}:${bill.season}`);
+      const seasonAvg = sStat && sStat.count > 0 ? sStat.sum / sStat.count : 0;
+      const ratioPct = seasonAvg > 0 ? Math.min(140, Math.round((Number(bill.consumption || 0) / seasonAvg) * 100)) : 0;
+
+      const pills = [
+        formatDeltaPill(Number(bill.consumption), Number(prevBill?.consumption), "Önceki ay"),
+        formatDeltaPill(Number(bill.consumption), Number(yoyBill?.consumption), "Geçen yıl"),
+        formatDeltaPill(Number(bill.consumption), seasonAvg, `${SEASON_LABELS[bill.season] || ""} ort.`),
+      ].filter(Boolean).join("");
+
+      return `
+        <article class="bill-compare-card">
+          <div class="bill-compare-head">
+            <div>
+              <strong>${escapeHtml(meter.label || "Sayaç")} · ${escapeHtml(meta.label)}</strong>
+              <div class="muted" style="font-size:12px;">
+                ${escapeHtml(getSchoolNameById(bill.school_id))} · ${escapeHtml(monthName)} ${bill.bill_year} (${escapeHtml(SEASON_LABELS[bill.season] || bill.season)})
+              </div>
+            </div>
+            <button class="small-button" type="button" data-bill-action="edit" data-id="${bill.id}">Düzenle</button>
+          </div>
+
+          <div class="bill-compare-metrics">
+            <div><span>Tutar</span><strong>${currency(bill.amount)}</strong></div>
+            <div><span>Tüketim</span><strong>${Number(bill.consumption).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} ${escapeHtml(meta.unit)}</strong></div>
+            <div><span>Birim</span><strong>${Number(bill.unit_price || 0).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺</strong></div>
+          </div>
+
+          <div class="season-bar" title="Mevsim ortalamasına göre tüketim oranı: %${ratioPct}">
+            <i style="width:${Math.min(100, ratioPct)}%;"></i>
+          </div>
+
+          <div class="bill-delta-row">
+            ${pills || `<span class="muted" style="font-size:12px;">Karşılaştırma için henüz ek dönem yok</span>`}
+          </div>
+        </article>`;
+    })
+    .join("");
+}
+
 function renderMeters() {
   const tbody = document.querySelector("#meterRows");
   if (!tbody || !isAdmin()) return;
@@ -5335,6 +5445,7 @@ function renderBills() {
 
   renderBillsNavCount();
   renderMeters();
+  renderBillCompareCards(filtered, allSchoolBills);
 
   // 1) Toplu gider özeti (üst kartlar)
   const totalTl = filtered.reduce((s, b) => s + Number(b.amount || 0), 0);
