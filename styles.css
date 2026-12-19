@@ -3126,3 +3126,17 @@ fieldset:last-of-type .form-grid {
   color: var(--good);
   border-color: var(--good-line);
 }
+#pgReportView .pg-student-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+#pgReportView .pg-vinov-sub {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+  letter-spacing: 0.01em;
+}
