@@ -2108,7 +2108,7 @@ function nextPlaygroupReceiptNo(weekKey) {
 function openPgStudentModal(existing = null) {
   const modal = document.querySelector("#pgStudentModal"); if (!modal) return;
   document.querySelector("#pgStudentForm")?.reset();
-  document.querySelector("#pgStudentModalTitle").textContent = existing ? "Oyun grubu öğrencisini düzenle" : "Oyun grubu öğrencisi ekle";
+  document.querySelector("#pgStudentModalTitle").textContent = existing ? "İntibak öğrencisini düzenle" : "İntibak öğrencisi ekle";
   document.querySelector("#pgStudentId").value = existing?.id || "";
   document.querySelector("#pgStudentName").value = existing?.name || "";
   document.querySelector("#pgStudentParent").value = existing?.parentInfo || "";
@@ -2200,7 +2200,7 @@ async function savePlaygroupReceiptPdf(weekKey, student, recOverride = null) {
   const rec = recOverride || getWeekRecord(weekKey, student.id, student);
   const html = playgroupReceiptHtml(weekKey, student, rec);
   if (typeof window.tahsilatApi?.saveReceiptPdf === "function") {
-    const result = await window.tahsilatApi.saveReceiptPdf({ html, fileName: `${fileSafeName(`${student.name}-oyun-grubu-${weekKey}`).toLocaleLowerCase("tr-TR")}.pdf` });
+    const result = await window.tahsilatApi.saveReceiptPdf({ html, fileName: `${fileSafeName(`${student.name}-intibak-${weekKey}`).toLocaleLowerCase("tr-TR")}.pdf` });
     if (result?.error) await window.tahsilatApi?.notify?.({ type: "error", title: "Dekont kaydedilemedi", message: result.error });
     return;
   }
@@ -2219,7 +2219,7 @@ function renderPlaygroup() {
   let attended = 0, paidCnt = 0, collected = 0;
   list.forEach((s) => { const r = getWeekRecord(wk, s.id, s); if (r.attended) attended++; if (Number(r.paid || 0) > 0) paidCnt++; collected += Number(r.paid || 0); });
   pgSummaryEl.innerHTML = `<div class="stat-card"><span>Hafta</span><strong>${escapeHtml(getWeekRangeLabel(wk))}</strong></div><div class="stat-card"><span>Gelen öğrenci</span><strong>${attended} / ${list.length}</strong></div><div class="stat-card"><span>Ödeme alınan</span><strong>${paidCnt}</strong></div><div class="stat-card"><span>Haftalık tahsilat</span><strong>${currency(collected)}</strong></div>`;
-  if (!list.length) { pgRowsEl.innerHTML = `<tr><td colspan="7"><div class="empty"><strong>Henüz oyun grubu öğrencisi yok</strong><p>Haftalık katılım ve ödeme takibi için öğrenci ekleyin.</p></div></td></tr>`; return; }
+  if (!list.length) { pgRowsEl.innerHTML = `<tr><td colspan="7"><div class="empty"><strong>Henüz İntibak öğrencisi yok</strong><p>Haftalık katılım ve ödeme takibi için öğrenci ekleyin.</p></div></td></tr>`; return; }
   pgRowsEl.innerHTML = list.map((s) => {
     const r = getWeekRecord(wk, s.id, s);
     const fee = Number(r.fee ?? s.weeklyFee ?? 0), paid = Number(r.paid || 0), isPaid = fee > 0 && paid >= fee;
