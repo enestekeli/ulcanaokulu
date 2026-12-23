@@ -2011,7 +2011,7 @@ fieldset:last-of-type .form-grid {
 
 #billsView .bill-type-card {
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: var(--r);
   padding: 14px 16px;
   background: var(--panel);
   display: flex;
@@ -2019,9 +2019,9 @@ fieldset:last-of-type .form-grid {
   gap: 6px;
 }
 
-#billsView .bill-type-card[data-type="electricity"] { border-top: 3px solid #d97706; }
-#billsView .bill-type-card[data-type="water"]       { border-top: 3px solid #0284c7; }
-#billsView .bill-type-card[data-type="gas"]         { border-top: 3px solid #dc2626; }
+#billsView .bill-type-card[data-type="electricity"] { border-top: 3px solid var(--gold-lit); }
+#billsView .bill-type-card[data-type="water"]       { border-top: 3px solid #2b6cb0; }
+#billsView .bill-type-card[data-type="gas"]         { border-top: 3px solid var(--bad); }
 
 #billsView .bills-matrix-stack {
   display: flex;
@@ -2032,7 +2032,7 @@ fieldset:last-of-type .form-grid {
 
 #billsView .bill-month-matrix-card {
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: var(--r);
   background: var(--panel);
   overflow: hidden;
 }
@@ -2047,9 +2047,17 @@ fieldset:last-of-type .form-grid {
   border-bottom: 1px solid var(--line);
 }
 
+#billsView .bill-month-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 #billsView .bill-month-matrix-head strong {
-  font-size: 15px;
+  font-size: 14.5px;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 #billsView .bill-month-matrix-wrap {
@@ -2064,7 +2072,7 @@ fieldset:last-of-type .form-grid {
 
 #billsView .bill-matrix-table th,
 #billsView .bill-matrix-table td {
-  padding: 11px 13px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
   vertical-align: top;
@@ -2073,6 +2081,10 @@ fieldset:last-of-type .form-grid {
 #billsView .bill-matrix-table th:last-child,
 #billsView .bill-matrix-table td:last-child {
   border-right: 0;
+}
+
+#billsView .bill-matrix-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 #billsView .bill-matrix-table thead th {
@@ -2093,7 +2105,12 @@ fieldset:last-of-type .form-grid {
 }
 
 #billsView .bill-matrix-cell {
-  min-width: 210px;
+  min-width: 215px;
+  transition: background-color 0.14s ease;
+}
+
+#billsView .bill-matrix-cell:not(.empty):hover {
+  background: #fbfaf7;
 }
 
 #billsView .bill-matrix-cell.empty {
@@ -2101,6 +2118,7 @@ fieldset:last-of-type .form-grid {
   text-align: center;
   vertical-align: middle;
   font-size: 13px;
+  background: #fcfbfa;
 }
 
 #billsView .bill-matrix-line {
@@ -2124,7 +2142,7 @@ fieldset:last-of-type .form-grid {
 
 #billsView .bill-matrix-btn {
   margin-top: 8px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   font-size: 11.5px;
 }
 
@@ -2137,12 +2155,17 @@ fieldset:last-of-type .form-grid {
 
 #billsView .bill-compare-card {
   border: 1px solid var(--line-2);
-  border-radius: 8px;
+  border-radius: var(--r);
   padding: 15px 16px;
   background: var(--panel);
   display: flex;
   flex-direction: column;
   gap: 11px;
+  transition: border-color 0.15s ease;
+}
+
+#billsView .bill-compare-card:hover {
+  border-color: var(--gold-lit);
 }
 
 #billsView .bill-compare-head {
@@ -2188,6 +2211,10 @@ fieldset:last-of-type .form-grid {
   border-radius: 999px;
 }
 
+#billsView .bill-compare-card[data-type="electricity"] .season-bar > i { background: var(--gold); }
+#billsView .bill-compare-card[data-type="water"]       .season-bar > i { background: #2b6cb0; }
+#billsView .bill-compare-card[data-type="gas"]         .season-bar > i { background: var(--bad); }
+
 #billsView .bill-delta-row {
   display: flex;
   flex-wrap: wrap;
@@ -2204,6 +2231,7 @@ fieldset:last-of-type .form-grid {
   background: var(--panel-alt);
   color: var(--ink-2);
   border: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
 }
 
 #billsView .delta-pill.up {
@@ -3126,6 +3154,8 @@ fieldset:last-of-type .form-grid {
   color: var(--good);
   border-color: var(--good-line);
 }
+/* ---------------------------------------------- rapor vinovlu alt satırı */
+
 #pgReportView .pg-student-cell {
   display: flex;
   flex-direction: column;
