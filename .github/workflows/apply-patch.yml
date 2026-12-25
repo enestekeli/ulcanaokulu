@@ -1,0 +1,1826 @@
+name: Apply DataTape patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_file:
+        description: "Güncellenecek ana dosya adı"
+        required: true
+        default: "main.py"
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu çek
+        uses: actions/checkout@v4
+
+      - name: Yamayı uygula
+        env:
+          TARGET_FILE: ${{ inputs.target_file }}
+        run: |
+          python3 - <<'PYEOF'
+          import os
+          import re
+          import sys
+          import py_compile
+
+          target = (os.environ.get("TARGET_FILE") or "main.py").strip()
+          if not os.path.exists(target):
+              print(f"HATA: '{target}' dosyası bulunamadı.")
+              sys.exit(1)
+
+          with open(target, "r", encoding="utf-8") as f:
+              src = f.read().replace("\r\n", "\n")
+
+          V6_BLOCK = r'''# ==========================================
+          # V6 100K VIRAL ENGINE: LADDER (SAVE/COMMENT) + TRAP MATH (DM SHARE) + BAR RACE (WATCH TIME)
+          # ==========================================
+          def _pick_music_file():
+              import glob, random
+              mp3_pool = sorted(glob.glob(os.path.join("music", "*.mp3")))
+              if mp3_pool:
+                  chosen = random.choice(mp3_pool)
+                  print("Seçilen arka plan müziği:", chosen)
+                  return chosen
+              return "bgm.mp3" if os.path.exists("bgm.mp3") else None
+
+
+          def _attach_background_music(raw_video, output_video, duration_sec=9.5):
+              fade_out_start = max(0.5, duration_sec - 1.0)
+              audio_input = _pick_music_file()
+              if audio_input:
+                  cmd = [
+                      "ffmpeg", "-y", "-i", raw_video, "-stream_loop", "-1", "-i", audio_input,
+                      "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                      "-af", f"volume=0.18,afade=t=in:st=0:d=0.4,afade=t=out:st={fade_out_start:.2f}:d=0.8",
+                      "-shortest", "-movflags", "+faststart", output_video,
+                  ]
+              else:
+                  sr = 44100
+                  t = np.linspace(0, duration_sec, int(sr * duration_sec), endpoint=False)
+                  sig = (np.sin(2 * np.pi * 110 * t) + 0.5 * np.sin(2 * np.pi * 164.81 * t)) * 0.08
+                  pcm = (np.clip(sig, -1.0, 1.0) * 32767).astype(np.int16)
+                  with wave.open("bgm_auto.wav", "wb") as wf:
+                      wf.setnchannels(1)
+                      wf.setsampwidth(2)
+                      wf.setframerate(sr)
+                      wf.writeframes(pcm.tobytes())
+                  cmd = [
+                      "ffmpeg", "-y", "-i", raw_video, "-i", "bgm_auto.wav",
+                      "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                      "-shortest", "-movflags", "+faststart", output_video,
+                  ]
+              subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+          def _fetch_pexels_broll(query, out_mp4="broll.mp4"):
+              api_key = os.environ.get("PEXELS_API_KEY", "").strip()
+              if not api_key:
+                  return None
+              try:
+                  resp = requests.get(
+                      "https://api.pexels.com/videos/search",
+                      headers={"Authorization": api_key},
+                      params={"query": query, "orientation": "portrait", "size": "medium", "per_page": 6},
+                      timeout=20,
+                  )
+                  resp.raise_for_status()
+                  videos = resp.json().get("videos") or []
+                  best_url = None
+                  for v in videos:
+                      files = v.get("video_files") or []
+                      hd = [f for f in files if f.get("file_type") == "video/mp4" and (f.get("height") or 0) >= 960]
+                      pick = sorted(hd, key=lambda f: f.get("height") or 0)[0] if hd else (files[0] if files else None)
+                      if pick and pick.get("link"):
+                          best_url = pick["link"]
+                          break
+                  if not best_url:
+                      return None
+                  vid_resp = requests.get(best_url, timeout=45, stream=True)
+                  vid_resp.raise_for_status()
+                  with open(out_mp4, "wb") as f:
+                      for chunk in vid_resp.iter_content(chunk_size=65536):
+                          if chunk:
+                              f.write(chunk)
+                  print("Pexels B-Roll indirildi:", query)
+                  return out_mp4
+              except Exception as e:
+                  print("Pexels B-Roll atlandı:", e)
+                  return None
+
+
+          def _generate_v6_audio(duration_sec, reveal_time, hit_times, include_beat=True, out_wav="reel_v6_audio.wav"):
+              """124 BPM koyu elektronik bas ritmi + her kart vuruşunda kuru mekanik thud + final sub-impact."""
+              sr = 44100
+              n_samples = int(sr * duration_sec)
+              mix = np.zeros(n_samples, dtype=np.float64)
+              rng = np.random.default_rng(2026)
+
+              def _add_at(start_s, arr):
+                  i0 = int(round(start_s * sr))
+                  if i0 >= n_samples:
+                      return
+                  i1 = min(n_samples, i0 + len(arr))
+                  if i1 > i0 and i0 >= 0:
+                      mix[i0:i1] += arr[:i1 - i0]
+
+              if include_beat:
+                  bpm = 124.0
+                  beat_dur = 60.0 / bpm
+                  t_full = np.linspace(0, duration_sec, n_samples, endpoint=False)
+                  notes = [36.71, 36.71, 43.65, 32.70]
+                  bass_freq = np.zeros(n_samples, dtype=np.float64)
+                  bar_len = beat_dur * 4.0
+                  for idx_n, nf in enumerate(notes):
+                      mask = ((t_full // bar_len).astype(int) % len(notes)) == idx_n
+                      bass_freq[mask] = nf
+                  phase = 2.0 * np.pi * np.cumsum(bass_freq) / sr
+                  beat_pos = (t_full % beat_dur) / beat_dur
+                  sidechain = np.clip(beat_pos * 2.5, 0.16, 1.0)
+                  bass_wave = (np.sin(phase) * 0.66 + np.sin(2.0 * phase) * 0.24 + np.sin(3.0 * phase) * 0.10)
+                  mix += bass_wave * sidechain * 0.26
+
+                  bt = 0.0
+                  while bt < duration_sec - 0.15:
+                      tk = np.linspace(0, 0.15, int(sr * 0.15), endpoint=False)
+                      fk = 118.0 * np.exp(-tk * 28.0) + 42.0
+                      _add_at(bt, np.sin(2.0 * np.pi * np.cumsum(fk) / sr) * np.exp(-tk * 17.0) * 0.36)
+                      th = np.linspace(0, 0.028, int(sr * 0.028), endpoint=False)
+                      _add_at(bt + beat_dur * 0.5, rng.normal(0, 1.0, len(th)) * np.exp(-th * 115.0) * 0.055)
+                      bt += beat_dur
+
+              # 0.00s açılış sub-drop
+              t0 = np.linspace(0, 0.26, int(sr * 0.26), endpoint=False)
+              f0 = 100.0 * np.exp(-t0 * 4.5) + 38.0
+              _add_at(0.0, np.sin(2.0 * np.pi * np.cumsum(f0) / sr) * np.exp(-t0 * 7.5) * 0.45)
+
+              # Kart vuruş / sollama anları: kuru düşük-frekanslı mekanik thud
+              for ht in hit_times[:8]:
+                  if 0.18 <= ht <= reveal_time - 0.25:
+                      to = np.linspace(0, 0.13, int(sr * 0.13), endpoint=False)
+                      fo = 128.0 * np.exp(-to * 15.0) + 48.0
+                      thud = np.sin(2.0 * np.pi * np.cumsum(fo) / sr) * np.exp(-to * 17.0) * 0.36
+                      _add_at(ht, thud)
+
+              # Final öncesi kısa hava/riser
+              r_dur = 0.42
+              if reveal_time > r_dur + 0.25:
+                  tr = np.linspace(0, r_dur, int(sr * r_dur), endpoint=False)
+                  env = (tr / r_dur) ** 2.4
+                  _add_at(reveal_time - r_dur, rng.normal(0, 0.14, len(tr)) * env * 0.22)
+
+              # Final derin bas darbesi (reveal_time)
+              ti = np.linspace(0, 0.42, int(sr * 0.42), endpoint=False)
+              fi = 106.0 * np.exp(-ti * 4.5) + 34.0
+              _add_at(reveal_time, np.sin(2.0 * np.pi * np.cumsum(fi) / sr) * np.exp(-ti * 5.4) * 0.56)
+
+              # İkili buton: kuru 18ms mekanik tik
+              for dt in (0.18, 0.34):
+                  tc = np.linspace(0, 0.018, int(sr * 0.018), endpoint=False)
+                  click = (rng.normal(0, 0.5, len(tc)) + np.sin(2.0 * np.pi * 195.0 * tc)) * np.exp(-tc * 180.0) * 0.26
+                  _add_at(reveal_time + dt, click)
+
+              fo_n = min(n_samples, int(sr * 0.22))
+              if fo_n > 0:
+                  mix[-fo_n:] *= np.linspace(1.0, 0.0, fo_n)
+
+              pcm = (np.clip(mix, -0.94, 0.94) * 32767).astype(np.int16)
+              with wave.open(out_wav, "wb") as wf:
+                  wf.setnchannels(1)
+                  wf.setsampwidth(2)
+                  wf.setframerate(sr)
+                  wf.writeframes(pcm.tobytes())
+              return out_wav
+
+
+          def _mux_v6_video_audio(raw_video, output_video, sfx_wav, duration_sec, music_file=None):
+              fade_out_start = max(0.3, duration_sec - 0.35)
+              if music_file:
+                  fc = (
+                      f"[1:a]volume=0.88[sfx];"
+                      f"[2:a]volume=0.32,afade=t=in:st=0:d=0.20,afade=t=out:st={fade_out_start:.2f}:d=0.35[bgm];"
+                      f"[sfx][bgm]amix=inputs=2:duration=longest:dropout_transition=2,dynaudnorm=f=150:g=15[aout]"
+                  )
+                  cmd = [
+                      "ffmpeg", "-y", "-i", raw_video, "-i", sfx_wav, "-stream_loop", "-1", "-i", music_file,
+                      "-filter_complex", fc, "-map", "0:v:0", "-map", "[aout]",
+                      "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                      "-t", f"{duration_sec:.2f}", "-movflags", "+faststart", output_video,
+                  ]
+              else:
+                  cmd = [
+                      "ffmpeg", "-y", "-i", raw_video, "-i", sfx_wav,
+                      "-map", "0:v:0", "-map", "1:a:0",
+                      "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
+                      "-t", f"{duration_sec:.2f}", "-movflags", "+faststart", output_video,
+                  ]
+              subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+          def _build_v6_reel_cover(hook_top, hook_sub, pill_text, verdict_text, accent_hex="#F59E0B", output_path="reel_cover.png"):
+              html_str = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" />
+          <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+          <style>
+            * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+            body {{ width: 1080px; height: 1920px; overflow: hidden; background: #050911;
+              background-image: radial-gradient(circle at 75% 24%, rgba(245,158,11,0.24), transparent 46%), radial-gradient(circle at 22% 78%, rgba(16,185,129,0.20), transparent 45%),
+                linear-gradient(rgba(148,163,184,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.05) 1px, transparent 1px);
+              background-size: 100% 100%, 100% 100%, 54px 54px, 54px 54px;
+              color: #F8FAFC; font-family: 'Plus Jakarta Sans', sans-serif;
+              display: flex; flex-direction: column; justify-content: center; padding: 340px 84px; }}
+            .card {{ background: rgba(11,18,32,0.92); border: 2px solid rgba(148,163,184,0.20); border-radius: 36px; padding: 66px 60px; display: flex; flex-direction: column; gap: 28px; box-shadow: 0 34px 90px rgba(0,0,0,0.65); }}
+            .pill {{ align-self: flex-start; font-family: 'JetBrains Mono', monospace; font-size: 26px; font-weight: 800; color: #050911; background: #F59E0B; padding: 12px 26px; border-radius: 999px; }}
+            .h1 {{ font-size: 74px; font-weight: 800; line-height: 1.05; letter-spacing: -2.2px; color: #FFFFFF; }}
+            .h2 {{ font-size: 42px; font-weight: 700; line-height: 1.15; color: {accent_hex}; }}
+            .verd {{ font-family: 'JetBrains Mono', monospace; font-size: 25px; font-weight: 700; color: #CBD5E1; border-left: 5px solid {accent_hex}; padding-left: 18px; }}
+            .foot {{ padding-top: 22px; border-top: 1px solid rgba(148,163,184,0.18); display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 20px; color: #64748B; font-weight: 700; }}
+            .foot span:first-child {{ color: {accent_hex}; }}
+          </style></head><body>
+            <div class="card">
+              <div class="pill">{h_esc(pill_text)}</div>
+              <div class="h1">{h_esc(hook_top)}</div>
+              <div class="h2">{h_esc(hook_sub)}</div>
+              <div class="verd">{h_esc(verdict_text)}</div>
+              <div class="foot"><span>@datatape.official</span><span>MONEY REALITY</span></div>
+            </div>
+          </body></html>"""
+              return _render_html_to_png(html_str, output_path, width=1080, height=1920)
+
+
+          # V6 3-Modlu 30 FPS HTML5 Canvas Motoru (ladder | trap | race)
+          REEL_CANVAS_HTML_V6 = r"""<!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="UTF-8" />
+          <link rel="preconnect" href="https://fonts.googleapis.com">
+          <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+          <style>
+            * { box-sizing: border-box; margin: 0; padding: 0; }
+            html, body { width: 1080px; height: 1920px; overflow: hidden; background: transparent; }
+            canvas { display: block; width: 1080px; height: 1920px; }
+          </style>
+          </head>
+          <body>
+          <canvas id="c" width="1080" height="1920"></canvas>
+          <script>
+          const CFG = __PAYLOAD_JSON__;
+          const canvas = document.getElementById('c');
+          const ctx = canvas.getContext('2d');
+          const W = 1080, H = 1920;
+
+          const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+          const easeOutCubic = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+          const easeOutExpo = x => x >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(x, 0, 1));
+          const easeOutBack = x => {
+            const c1 = 1.70158, c3 = c1 + 1, t = clamp(x, 0, 1);
+            return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+          };
+
+          function roundRectPath(x, y, w, h, r) {
+            const rr = Math.min(r, w / 2, h / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + rr, y);
+            ctx.arcTo(x + w, y, x + w, y + h, rr);
+            ctx.arcTo(x + w, y + h, x, y + h, rr);
+            ctx.arcTo(x, y + h, x, y, rr);
+            ctx.arcTo(x, y, x + w, y, rr);
+            ctx.closePath();
+          }
+
+          function wrapText(text, maxWidth, font) {
+            ctx.font = font;
+            const words = String(text || '').split(' ');
+            const lines = [];
+            let line = '';
+            for (let i = 0; i < words.length; i++) {
+              const test = line ? line + ' ' + words[i] : words[i];
+              if (ctx.measureText(test).width > maxWidth && line) {
+                lines.push(line);
+                line = words[i];
+              } else {
+                line = test;
+              }
+            }
+            if (line) lines.push(line);
+            return lines;
+          }
+
+          function fmtDollars(v) {
+            return '$' + Math.round(v).toLocaleString('en-US');
+          }
+
+          function fmtFormatted(val, prefix, suffix, decimals) {
+            const num = decimals > 0
+              ? Number(val).toFixed(decimals)
+              : Math.round(val).toLocaleString('en-US');
+            return (prefix || '') + num + (suffix || '');
+          }
+
+          function fmtChange(v, base) {
+            const ratio = v / Math.max(1, base);
+            if (ratio >= 2.0) return ratio.toFixed(1) + 'x';
+            const pct = (ratio - 1.0) * 100.0;
+            return (pct >= 0 ? '+' : '') + pct.toFixed(0) + '%';
+          }
+
+          function hexToRgba(hex, alpha) {
+            const h = String(hex || '#38BDF8').replace('#', '');
+            const r = parseInt(h.substring(0, 2), 16) || 56;
+            const g = parseInt(h.substring(2, 4), 16) || 189;
+            const b = parseInt(h.substring(4, 6), 16) || 248;
+            return `rgba(${r},${g},${b},${alpha})`;
+          }
+
+          const PARTICLES = [];
+          for (let i = 0; i < 28; i++) {
+            PARTICLES.push({
+              x: ((i * 197 + 83) % 980) + 50,
+              y: ((i * 353 + 127) % 1600) + 160,
+              r: 1.5 + (i % 4) * 0.9,
+              sp: 18 + (i % 5) * 9,
+              a: 0.08 + (i % 4) * 0.05,
+            });
+          }
+
+          function drawBackdropAndChrome(t, accentCol, headerRight) {
+            if (CFG.transparent_bg) {
+              ctx.clearRect(0, 0, W, H);
+              const scrim = ctx.createLinearGradient(0, 0, 0, H);
+              scrim.addColorStop(0, 'rgba(5, 9, 17, 0.76)');
+              scrim.addColorStop(0.5, 'rgba(5, 9, 17, 0.62)');
+              scrim.addColorStop(1, 'rgba(5, 9, 17, 0.84)');
+              ctx.fillStyle = scrim;
+              ctx.fillRect(0, 0, W, H);
+            } else {
+              ctx.fillStyle = '#050911';
+              ctx.fillRect(0, 0, W, H);
+
+              const gridStep = 56;
+              const driftY = (t * 30) % gridStep;
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              for (let x = 0; x <= W; x += gridStep) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+              for (let y = driftY - gridStep; y <= H; y += gridStep) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+              ctx.stroke();
+
+              PARTICLES.forEach(p => {
+                const py = ((p.y - t * p.sp) % 1680 + 1680) % 1680 + 120;
+                ctx.beginPath();
+                ctx.arc(p.x, py, p.r, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(226, 232, 240, ${p.a})`;
+                ctx.fill();
+              });
+            }
+
+            const gLead = ctx.createRadialGradient(500, 680, 40, 500, 680, 760);
+            gLead.addColorStop(0, hexToRgba(accentCol, 0.19));
+            gLead.addColorStop(1, 'rgba(5, 9, 17, 0)');
+            ctx.fillStyle = gLead;
+            ctx.fillRect(0, 0, W, H);
+
+            // Top progress bar (y=224)
+            const totalProg = clamp(t / CFG.total_sec, 0, 1);
+            roundRectPath(72, 224, 865, 6, 3);
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+            ctx.fill();
+            roundRectPath(72, 224, Math.max(14, 865 * totalProg), 6, 3);
+            ctx.fillStyle = accentCol;
+            ctx.fill();
+
+            const pulse = 0.55 + 0.45 * Math.sin(t * 10.0);
+            ctx.beginPath();
+            ctx.arc(82, 258, 6, 0, Math.PI * 2);
+            ctx.fillStyle = accentCol;
+            ctx.globalAlpha = pulse;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+
+            ctx.font = '700 19px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#CBD5E1';
+            ctx.textAlign = 'left';
+            ctx.fillText(CFG.brand_bar || 'DATATAPE REALITY  •  @datatape.official', 100, 265);
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#94A3B8';
+            ctx.fillText(headerRight || '', 937, 265);
+            ctx.textAlign = 'left';
+
+            // Pill + Hook Title
+            const pillSc = easeOutBack(0.75 + clamp(t / 0.18, 0, 1) * 0.25);
+            ctx.save();
+            ctx.translate(72, 290);
+            ctx.scale(pillSc, pillSc);
+            ctx.font = '800 22px "JetBrains Mono", monospace';
+            const pw = ctx.measureText(CFG.pill_text).width + 38;
+            roundRectPath(0, 0, pw, 44, 22);
+            ctx.fillStyle = '#F59E0B';
+            ctx.fill();
+            ctx.fillStyle = '#050911';
+            ctx.fillText(CFG.pill_text, 19, 29);
+            ctx.restore();
+
+            const hFont = '800 54px "Plus Jakarta Sans", sans-serif';
+            ctx.font = hFont;
+            ctx.fillStyle = '#FFFFFF';
+            const hLines = wrapText(CFG.hook_top, 865, hFont).slice(0, 2);
+            hLines.forEach((ln, i) => ctx.fillText(ln, 72, 392 + i * 60));
+
+            const subY = hLines.length > 1 ? 490 : 434;
+            ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+            ctx.fillStyle = '#94A3B8';
+            ctx.fillText(CFG.hook_sub, 72, subY);
+            return subY;
+          }
+
+          function drawVerdictAndButtons(t, verdictY) {
+            const vProg = clamp((t - CFG.reveal_time) / 0.24, 0, 1);
+            if (vProg > 0) {
+              const e = easeOutBack(vProg);
+              ctx.save();
+              ctx.globalAlpha = clamp(vProg * 1.6, 0, 1);
+              const vFont = '800 44px "Plus Jakarta Sans", sans-serif';
+              ctx.font = vFont;
+              ctx.fillStyle = CFG.verdict_color;
+              ctx.shadowColor = CFG.verdict_color;
+              ctx.shadowBlur = 16;
+              const vLines = wrapText(CFG.verdict_line, 865, vFont).slice(0, 1);
+              ctx.fillText(vLines[0] || CFG.verdict_line, 72, verdictY + (1 - e) * 18);
+              ctx.restore();
+            }
+
+            const bAProg = clamp((t - (CFG.reveal_time + 0.18)) / 0.22, 0, 1);
+            const bBProg = clamp((t - (CFG.reveal_time + 0.34)) / 0.22, 0, 1);
+            const btnW = 420, btnH = 76, btnY = verdictY + 26;
+
+            if (bAProg > 0) {
+              const sc = easeOutBack(bAProg);
+              const bx = 72;
+              ctx.save();
+              ctx.translate(bx + btnW / 2, btnY + btnH / 2);
+              ctx.scale(sc, sc);
+              ctx.translate(-(bx + btnW / 2), -(btnY + btnH / 2));
+              roundRectPath(bx, btnY, btnW, btnH, 18);
+              ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
+              ctx.fill();
+              ctx.strokeStyle = '#10B981';
+              ctx.lineWidth = 2.6;
+              ctx.stroke();
+              ctx.font = '800 25px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#34D399';
+              ctx.textAlign = 'center';
+              ctx.fillText(CFG.opt_a, bx + btnW / 2, btnY + 47);
+              ctx.textAlign = 'left';
+              ctx.restore();
+            }
+
+            if (bBProg > 0) {
+              const sc = easeOutBack(bBProg);
+              const bx = 72 + btnW + 25;
+              ctx.save();
+              ctx.translate(bx + btnW / 2, btnY + btnH / 2);
+              ctx.scale(sc, sc);
+              ctx.translate(-(bx + btnW / 2), -(btnY + btnH / 2));
+              roundRectPath(bx, btnY, btnW, btnH, 18);
+              ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+              ctx.fill();
+              ctx.strokeStyle = '#EF4444';
+              ctx.lineWidth = 2.6;
+              ctx.stroke();
+              ctx.font = '800 25px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#F87171';
+              ctx.textAlign = 'center';
+              ctx.fillText(CFG.opt_b, bx + btnW / 2, btnY + 47);
+              ctx.textAlign = 'left';
+              ctx.restore();
+            }
+
+            const cueAlpha = easeOutCubic((t - (CFG.reveal_time + 0.44)) / 0.25);
+            if (cueAlpha > 0.01) {
+              ctx.save();
+              ctx.globalAlpha = cueAlpha;
+              ctx.font = '800 21px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#E2E8F0';
+              ctx.fillText(CFG.cta_footer || 'TYPE "1" OR "2" BELOW  •  SAVE FOR LATER', 72, btnY + btnH + 42);
+              ctx.restore();
+            }
+
+            const fDist = Math.abs(t - CFG.reveal_time);
+            if (fDist < 0.10) {
+              ctx.fillStyle = `rgba(248, 250, 252, ${(1 - fDist / 0.10) * 0.20})`;
+              ctx.fillRect(0, 0, W, H);
+            }
+          }
+
+          // ============================================
+          // MODE 1: LADDER (EGO / SAVE / REWATCH ENGINE)
+          // ============================================
+          function drawLadderMode(t) {
+            const subY = drawBackdropAndChrome(t, CFG.accent_color, CFG.source_short);
+            const rows = CFG.rows || [];
+            const startY = subY + 32;
+            const cardH = 114;
+            const gap = 16;
+            const cardX = 72;
+            const cardW = 865;
+
+            rows.forEach((row, idx) => {
+              const enterT = row.enter_t;
+              const local = t - enterT;
+              if (local < 0) return;
+
+              const anim = clamp(local / 0.30, 0, 1);
+              const sc = easeOutBack(anim);
+              const fillAnim = easeOutExpo(clamp(local / 0.65, 0, 1));
+              const cy = startY + idx * (cardH + gap);
+              const col = row.color || '#38BDF8';
+              const isHero = !!row.is_hero;
+
+              ctx.save();
+              ctx.globalAlpha = clamp(anim * 1.8, 0, 1);
+              ctx.translate(cardX + cardW / 2, cy + cardH / 2);
+              ctx.scale(0.92 + 0.08 * sc, 0.92 + 0.08 * sc);
+              ctx.translate(-(cardX + cardW / 2), -(cy + cardH / 2));
+
+              roundRectPath(cardX, cy, cardW, cardH, 22);
+              ctx.fillStyle = isHero ? 'rgba(15, 23, 42, 0.96)' : 'rgba(11, 18, 32, 0.90)';
+              ctx.fill();
+              ctx.strokeStyle = isHero ? hexToRgba(col, 0.85) : hexToRgba(col, 0.35);
+              ctx.lineWidth = isHero ? 2.6 : 1.6;
+              ctx.stroke();
+
+              // Sol katman rozeti (yaş / hedef)
+              ctx.font = '800 22px "JetBrains Mono", monospace';
+              const tagW = Math.max(132, ctx.measureText(row.tag).width + 28);
+              roundRectPath(cardX + 18, cy + 16, tagW, 40, 11);
+              ctx.fillStyle = hexToRgba(col, 0.18);
+              ctx.fill();
+              ctx.strokeStyle = hexToRgba(col, 0.65);
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+              ctx.fillStyle = col;
+              ctx.textAlign = 'center';
+              ctx.fillText(row.tag, cardX + 18 + tagW / 2, cy + 43);
+              ctx.textAlign = 'left';
+
+              // Orta bilgi (alt metin / kıyas)
+              ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
+              ctx.fillStyle = '#E2E8F0';
+              ctx.fillText(row.label, cardX + 34 + tagW, cy + 44);
+
+              // Sağ canlı dönen rakam
+              const curV = row.val * fillAnim;
+              const valStr = fmtFormatted(curV, row.prefix, row.suffix, row.decimals || 0);
+              ctx.save();
+              ctx.font = '800 36px "JetBrains Mono", monospace';
+              ctx.fillStyle = isHero ? col : '#FFFFFF';
+              if (isHero) {
+                ctx.shadowColor = col;
+                ctx.shadowBlur = 14;
+              }
+              ctx.textAlign = 'right';
+              ctx.fillText(valStr, cardX + cardW - 22, cy + 48);
+              ctx.textAlign = 'left';
+              ctx.restore();
+
+              // Alt ilerleme çubuğu
+              const bx = cardX + 18, by = cy + 72, bw = cardW - 36, bh = 24;
+              roundRectPath(bx, by, bw, bh, 9);
+              ctx.fillStyle = 'rgba(30, 41, 59, 0.58)';
+              ctx.fill();
+
+              const fw = Math.max(20, bw * clamp(row.bar_frac * fillAnim, 0.03, 1.0));
+              roundRectPath(bx, by, fw, bh, 9);
+              const grad = ctx.createLinearGradient(bx, 0, bx + fw, 0);
+              grad.addColorStop(0, hexToRgba(col, 0.45));
+              grad.addColorStop(1, col);
+              ctx.fillStyle = grad;
+              ctx.fill();
+
+              ctx.restore();
+            });
+
+            drawVerdictAndButtons(t, startY + rows.length * (cardH + gap) + 40);
+          }
+
+          // ============================================
+          // MODE 2: TRAP MATH (HIDDEN COST / DM SHARE)
+          // ============================================
+          function drawTrapMode(t) {
+            const subY = drawBackdropAndChrome(t, CFG.accent_color, CFG.source_short);
+            const layers = CFG.layers || [];
+            const boxY = subY + 28;
+            const cardX = 72, cardW = 865;
+
+            // Anlık toplam / milestone sayaç hesabı
+            let liveTotal = 0;
+            layers.forEach(ly => {
+              const local = t - ly.enter_t;
+              if (local >= 0) {
+                const f = easeOutExpo(clamp(local / 0.55, 0, 1));
+                if (CFG.counter_mode === 'milestone') {
+                  liveTotal = Math.max(liveTotal, ly.val * f);
+                } else {
+                  liveTotal += ly.val * f;
+                }
+              }
+            });
+
+            // Dev Kırmızı/Altın Hasar Sayacı Kutusu (h=132)
+            roundRectPath(cardX, boxY, cardW, 134, 24);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
+            ctx.fill();
+            ctx.strokeStyle = hexToRgba(CFG.accent_color, 0.78);
+            ctx.lineWidth = 2.6;
+            ctx.stroke();
+
+            ctx.font = '800 20px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#94A3B8';
+            ctx.fillText(CFG.counter_label || 'TOTAL TRUE COST', cardX + 26, boxY + 40);
+
+            ctx.save();
+            ctx.font = '800 72px "JetBrains Mono", monospace';
+            ctx.fillStyle = CFG.accent_color;
+            ctx.shadowColor = CFG.accent_color;
+            ctx.shadowBlur = 22;
+            ctx.fillText(fmtDollars(liveTotal), cardX + 24, boxY + 112);
+            ctx.restore();
+
+            if (CFG.counter_badge) {
+              ctx.font = '800 21px "JetBrains Mono", monospace';
+              const bw = ctx.measureText(CFG.counter_badge).width + 26;
+              roundRectPath(cardX + cardW - bw - 22, boxY + 24, bw, 40, 12);
+              ctx.fillStyle = hexToRgba(CFG.accent_color, 0.18);
+              ctx.fill();
+              ctx.fillStyle = CFG.accent_color;
+              ctx.textAlign = 'center';
+              ctx.fillText(CFG.counter_badge, cardX + cardW - bw / 2 - 22, boxY + 51);
+              ctx.textAlign = 'left';
+            }
+
+            // 4 Yükselen Maliyet Katmanı
+            const listY = boxY + 154;
+            const rowH = 104;
+            const gap = 14;
+
+            layers.forEach((ly, idx) => {
+              const local = t - ly.enter_t;
+              if (local < 0) return;
+              const anim = clamp(local / 0.28, 0, 1);
+              const sc = easeOutBack(anim);
+              const fillAnim = easeOutExpo(clamp(local / 0.55, 0, 1));
+              const cy = listY + idx * (rowH + gap);
+              const col = ly.color || '#EF4444';
+
+              ctx.save();
+              ctx.globalAlpha = clamp(anim * 1.8, 0, 1);
+              ctx.translate(cardX + cardW / 2, cy + rowH / 2);
+              ctx.scale(0.93 + 0.07 * sc, 0.93 + 0.07 * sc);
+              ctx.translate(-(cardX + cardW / 2), -(cy + rowH / 2));
+
+              roundRectPath(cardX, cy, cardW, rowH, 20);
+              ctx.fillStyle = 'rgba(11, 18, 32, 0.92)';
+              ctx.fill();
+              ctx.strokeStyle = hexToRgba(col, 0.45);
+              ctx.lineWidth = 1.8;
+              ctx.stroke();
+
+              ctx.font = '800 26px "Plus Jakarta Sans", sans-serif';
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillText(ly.name, cardX + 22, cy + 42);
+
+              if (ly.sub) {
+                const nw = ctx.measureText(ly.name).width;
+                ctx.font = '700 18px "JetBrains Mono", monospace';
+                ctx.fillStyle = '#94A3B8';
+                ctx.fillText(ly.sub, cardX + 34 + nw, cy + 41);
+              }
+
+              const valStr = fmtFormatted(ly.val * fillAnim, ly.prefix, ly.suffix, 0);
+              ctx.font = '800 32px "JetBrains Mono", monospace';
+              ctx.fillStyle = col;
+              ctx.textAlign = 'right';
+              ctx.fillText(valStr, cardX + cardW - 22, cy + 44);
+              ctx.textAlign = 'left';
+
+              const bx = cardX + 22, by = cy + 62, bw = cardW - 44, bh = 24;
+              roundRectPath(bx, by, bw, bh, 8);
+              ctx.fillStyle = 'rgba(30, 41, 59, 0.58)';
+              ctx.fill();
+
+              const fw = Math.max(18, bw * clamp(ly.bar_frac * fillAnim, 0.03, 1.0));
+              roundRectPath(bx, by, fw, bh, 8);
+              const grad = ctx.createLinearGradient(bx, 0, bx + fw, 0);
+              grad.addColorStop(0, hexToRgba(col, 0.45));
+              grad.addColorStop(1, col);
+              ctx.fillStyle = grad;
+              ctx.fill();
+              ctx.restore();
+            });
+
+            drawVerdictAndButtons(t, listY + layers.length * (rowH + gap) + 42);
+          }
+
+          // ============================================
+          // MODE 3: RACE (UPGRADED V5.1 BAR RACE)
+          // ============================================
+          function drawRaceMode(t) {
+            const raceProg = clamp(t / CFG.race_dur, 0, 1);
+            const stepFloat = raceProg * (CFG.n_steps - 1);
+            const idx0 = Math.floor(stepFloat);
+            const idx1 = Math.min(CFG.n_steps - 1, idx0 + 1);
+            const frac = stepFloat - idx0;
+
+            const items = CFG.items.map(it => {
+              const val = it.values[idx0] + (it.values[idx1] - it.values[idx0]) * frac;
+              const smoothRank = it.smooth_ranks[idx0] + (it.smooth_ranks[idx1] - it.smooth_ranks[idx0]) * frac;
+              return { name: it.name, sub: it.sub, color: it.color, val, smoothRank };
+            });
+
+            let leader = items[0];
+            items.forEach(it => { if (it.val > leader.val) leader = it; });
+
+            const smoothMax = CFG.smooth_max[idx0] + (CFG.smooth_max[idx1] - CFG.smooth_max[idx0]) * frac;
+            const xMax = Math.max(CFG.start_cap * 1.12, smoothMax * 1.04);
+
+            const subY = drawBackdropAndChrome(t, leader.color, CFG.start_label);
+
+            const dateStr = CFG.dates[Math.min(CFG.dates.length - 1, Math.round(stepFloat))] || '';
+            const parts = dateStr.split(' ');
+            const monTxt = parts[0] || '';
+            const yrTxt = parts[1] || dateStr;
+            const yearY = subY + 84;
+
+            ctx.save();
+            ctx.font = '800 76px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#F8FAFC';
+            ctx.shadowColor = hexToRgba(leader.color, 0.45);
+            ctx.shadowBlur = 18;
+            ctx.fillText(yrTxt, 72, yearY);
+            ctx.restore();
+
+            ctx.font = '800 26px "JetBrains Mono", monospace';
+            ctx.fillStyle = leader.color;
+            ctx.fillText(monTxt, 276, yearY - 12);
+
+            ctx.font = '700 18px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#94A3B8';
+            ctx.textAlign = 'right';
+            ctx.fillText('START: ' + fmtDollars(CFG.start_cap), 937, yearY - 12);
+            ctx.textAlign = 'left';
+
+            const baseCardY = yearY + 30;
+            const cardH = 136;
+            const cardGap = 22;
+            const cardX = 72;
+            const cardW = 865;
+
+            let overtakeBoost = 0;
+            (CFG.overtake_times || []).forEach(ot => {
+              const d = Math.abs(t - ot);
+              if (d < 0.22) overtakeBoost = Math.max(overtakeBoost, 1 - d / 0.22);
+            });
+
+            const sortedDraw = [...items].sort((a, b) => b.smoothRank - a.smoothRank);
+            sortedDraw.forEach(it => {
+              const cy = baseCardY + it.smoothRank * (cardH + cardGap);
+              const isLeader = (it === leader);
+              const isDown = it.val < CFG.start_cap * 0.99;
+              const liveColor = isDown ? '#EF4444' : it.color;
+
+              ctx.save();
+              roundRectPath(cardX, cy, cardW, cardH, 24);
+              ctx.fillStyle = isLeader ? 'rgba(11, 18, 34, 0.94)' : 'rgba(9, 14, 26, 0.88)';
+              ctx.fill();
+              ctx.strokeStyle = isLeader
+                ? hexToRgba(liveColor, 0.70 + overtakeBoost * 0.30)
+                : 'rgba(148, 163, 184, 0.20)';
+              ctx.lineWidth = isLeader ? 2.6 : 1.6;
+              ctx.stroke();
+              ctx.restore();
+
+              const rankNum = Math.round(it.smoothRank) + 1;
+              roundRectPath(cardX + 20, cy + 20, 44, 38, 11);
+              ctx.fillStyle = isLeader ? liveColor : 'rgba(148, 163, 184, 0.16)';
+              ctx.fill();
+              ctx.font = '800 22px "JetBrains Mono", monospace';
+              ctx.fillStyle = isLeader ? '#050911' : '#94A3B8';
+              ctx.textAlign = 'center';
+              ctx.fillText('#' + rankNum, cardX + 42, cy + 47);
+              ctx.textAlign = 'left';
+
+              ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillText(it.name, cardX + 78, cy + 48);
+
+              if (it.sub) {
+                const nw = ctx.measureText(it.name).width;
+                ctx.font = '700 17px "JetBrains Mono", monospace';
+                ctx.fillStyle = '#94A3B8';
+                ctx.fillText(it.sub, cardX + 90 + nw, cy + 46);
+              }
+
+              const chgStr = fmtChange(it.val, CFG.start_cap);
+              ctx.font = '800 21px "JetBrains Mono", monospace';
+              const chgW = ctx.measureText(chgStr).width + 22;
+              roundRectPath(cardX + cardW - chgW - 22, cy + 20, chgW, 36, 10);
+              ctx.fillStyle = hexToRgba(liveColor, 0.18);
+              ctx.fill();
+              ctx.strokeStyle = hexToRgba(liveColor, 0.70);
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+              ctx.fillStyle = liveColor;
+              ctx.textAlign = 'center';
+              ctx.fillText(chgStr, cardX + cardW - chgW / 2 - 22, cy + 45);
+
+              ctx.font = '800 34px "JetBrains Mono", monospace';
+              ctx.fillStyle = isLeader ? '#FFFFFF' : '#E2E8F0';
+              ctx.textAlign = 'right';
+              ctx.fillText(fmtDollars(it.val), cardX + cardW - chgW - 36, cy + 49);
+              ctx.textAlign = 'left';
+
+              const barX = cardX + 20, barY = cy + 78, barMaxW = cardW - 40, barH = 36;
+              roundRectPath(barX, barY, barMaxW, barH, 12);
+              ctx.fillStyle = 'rgba(30, 41, 59, 0.62)';
+              ctx.fill();
+
+              const fillFrac = clamp(it.val / xMax, 0.03, 1.0);
+              const fillW = Math.max(24, barMaxW * fillFrac);
+
+              ctx.save();
+              roundRectPath(barX, barY, fillW, barH, 12);
+              const grad = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+              grad.addColorStop(0, hexToRgba(liveColor, 0.45));
+              grad.addColorStop(1, liveColor);
+              ctx.fillStyle = grad;
+              ctx.shadowColor = liveColor;
+              ctx.shadowBlur = isLeader ? 20 : 10;
+              ctx.fill();
+
+              roundRectPath(barX + fillW - 7, barY + 4, 5, barH - 8, 3);
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+              ctx.fill();
+              ctx.restore();
+            });
+
+            drawVerdictAndButtons(t, baseCardY + 3 * (cardH + cardGap) + 38);
+          }
+
+          window.renderFrame = function(t) {
+            if (CFG.visual_mode === 'ladder') {
+              drawLadderMode(t);
+            } else if (CFG.visual_mode === 'trap') {
+              drawTrapMode(t);
+            } else {
+              drawRaceMode(t);
+            }
+          };
+          window.renderFrame(0);
+          </script>
+          </body>
+          </html>"""
+
+
+          def _render_v6_canvas_pipe(canvas_cfg, broll_mp4=None, out_mp4="reel_silent.mp4", fps=30):
+              from playwright.sync_api import sync_playwright
+
+              total_sec = float(canvas_cfg["total_sec"])
+              total_frames = max(90, int(round(total_sec * fps)))
+              use_broll = bool(broll_mp4 and os.path.exists(broll_mp4))
+              cfg_run = dict(canvas_cfg)
+              cfg_run["transparent_bg"] = use_broll
+
+              safe_json = json.dumps(cfg_run).replace("</", "<\\/")
+              html_str = REEL_CANVAS_HTML_V6.replace("__PAYLOAD_JSON__", safe_json)
+
+              if use_broll:
+                  cmd = [
+                      "ffmpeg", "-y",
+                      "-stream_loop", "-1", "-i", broll_mp4,
+                      "-f", "image2pipe", "-vcodec", "png", "-framerate", str(fps), "-i", "-",
+                      "-filter_complex",
+                      "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=brightness=-0.12:contrast=1.08,boxblur=2:1[bg];[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[vout]",
+                      "-map", "[vout]", "-t", f"{total_sec:.2f}",
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                      "-movflags", "+faststart", out_mp4,
+                  ]
+              else:
+                  cmd = [
+                      "ffmpeg", "-y",
+                      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(fps), "-i", "-",
+                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast", "-crf", "19",
+                      "-movflags", "+faststart", out_mp4,
+                  ]
+
+              proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              pipe_ok = False
+
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch()
+                      page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+                      page.on("pageerror", lambda err: print("Canvas V6 JS Hatası:", err))
+                      page.set_content(html_str, wait_until="networkidle")
+                      page.evaluate("document.fonts.ready")
+                      for f_idx in range(total_frames):
+                          t = f_idx / float(fps)
+                          page.evaluate(f"window.renderFrame({t:.5f})")
+                          if use_broll:
+                              frame_bytes = page.screenshot(type="png", omit_background=True, full_page=False)
+                          else:
+                              frame_bytes = page.screenshot(type="jpeg", quality=92, full_page=False)
+                          proc.stdin.write(frame_bytes)
+                      browser.close()
+                  pipe_ok = True
+              finally:
+                  if proc.stdin:
+                      proc.stdin.close()
+                  ret = proc.wait()
+                  if pipe_ok and ret != 0:
+                      raise RuntimeError(f"FFmpeg V6 canvas pipe hatası: exit code {ret}")
+
+              mode_lbl = "Pexels B-Roll + Canvas" if use_broll else "Dark Grid Canvas"
+              print(f"30 FPS V6 ({canvas_cfg['visual_mode']}) render tamamlandı ({mode_lbl}, {total_frames} kare, {total_sec:.2f} sn).")
+              return out_mp4
+
+
+          # ==========================================
+          # REEL GEÇMİŞİ / ROTASYON (CLOUDINARY KALICI HAFIZA)
+          # ==========================================
+          _REEL_HISTORY_ID = "datatape/state/reel_history"
+          _REEL_HISTORY_LOCAL = "reel_history.json"
+          _LAST_REEL_PICK = {}
+
+
+          def _load_reel_history():
+              try:
+                  info = cloudinary.api.resource(_REEL_HISTORY_ID, resource_type="raw")
+                  data = requests.get(info["secure_url"], timeout=20).json()
+                  if isinstance(data, list):
+                      return data
+              except Exception as e:
+                  print("Reel geçmişi Cloudinary'den okunamadı (ilk çalıştırma olabilir):", e)
+              try:
+                  if os.path.exists(_REEL_HISTORY_LOCAL):
+                      with open(_REEL_HISTORY_LOCAL, "r", encoding="utf-8") as f:
+                          data = json.load(f)
+                          if isinstance(data, list):
+                              return data
+              except Exception:
+                  pass
+              return []
+
+
+          def _save_reel_history(pick):
+              if not pick:
+                  return
+              history = _load_reel_history()
+              history.append({
+                  "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                  "fmt": pick.get("fmt"),
+                  "key": pick.get("key"),
+              })
+              history = history[-30:]
+              try:
+                  with open(_REEL_HISTORY_LOCAL, "w", encoding="utf-8") as f:
+                      json.dump(history, f)
+                  cloudinary.uploader.upload(
+                      _REEL_HISTORY_LOCAL, resource_type="raw",
+                      public_id=_REEL_HISTORY_ID, overwrite=True, invalidate=True,
+                  )
+                  print("Reel geçmişi güncellendi:", history[-1])
+              except Exception as e:
+                  print("Reel geçmişi kaydedilemedi:", e)
+
+
+          def _history_days_ago(entry):
+              try:
+                  d = datetime.strptime(entry.get("date", ""), "%Y-%m-%d").date()
+                  return (datetime.now(timezone.utc).date() - d).days
+              except Exception:
+                  return 999
+
+
+          def _recent_reel_keys(history, days=21):
+              return {h.get("key") for h in history if _history_days_ago(h) < days and h.get("key")}
+
+
+          def _reel_posted_today():
+              return any(_history_days_ago(h) == 0 for h in _load_reel_history())
+
+
+          # ------------------------------------------
+          # FORMAT A: LADDER HİKÂYELERİ (EGO / KAYDETME / YORUM)
+          # ------------------------------------------
+          def _get_live_cpi_mult_2019():
+              try:
+                  cpi = fetch_fred("CPIAUCSL", years_back=9)
+                  base = cpi[cpi.index >= pd.Timestamp("2019-01-01")]
+                  if len(base) >= 12:
+                      return float(base.iloc[-1]) / float(base.iloc[0])
+              except Exception:
+                  pass
+              return 1.265
+
+
+          def _build_ladder_stories():
+              # 1) 65 yaşında $1,000,000 için aylık gereken yatırım (9% yıllık bileşik)
+              r_m = 0.09 / 12.0
+              def _pmt_for_1m(age):
+                  n = (65 - age) * 12
+                  return round(1_000_000.0 * r_m / ((1.0 + r_m) ** n - 1.0))
+
+              p20, p25, p30, p35, p40 = _pmt_for_1m(20), _pmt_for_1m(25), _pmt_for_1m(30), _pmt_for_1m(35), _pmt_for_1m(40)
+              cpi_m = _get_live_cpi_mult_2019()
+
+              return [
+                  {
+                      "slug": "net_worth_by_age",
+                      "fmt": "v6_ladder",
+                      "broll_query": "luxury city skyline night",
+                      "pill_text": "FIND YOUR AGE",
+                      "hook_top": "Are You Ahead or Behind?",
+                      "hook_sub": "US Net Worth by Age: Median vs. Top 10%",
+                      "source_short": "US FED SCF",
+                      "accent_color": GOLD,
+                      "verdict_line": "Waiting 10 years cuts your edge in half.",
+                      "verdict_color": GOLD,
+                      "opt_a": "1 • AHEAD", "opt_b": "2 • CATCHING UP",
+                      "cta_footer": 'COMMENT YOUR AGE + "1" OR "2"  •  SAVE THIS',
+                      "rows": [
+                          {"tag": "UNDER 35", "label": "Top 10%: $260K", "val": 39, "prefix": "$", "suffix": "K MEDIAN", "bar_frac": 0.16, "color": BLUE},
+                          {"tag": "AGE 35-44", "label": "Top 10%: $800K", "val": 135, "prefix": "$", "suffix": "K MEDIAN", "bar_frac": 0.34, "color": BLUE},
+                          {"tag": "AGE 45-54", "label": "Top 10%: $1.4M", "val": 247, "prefix": "$", "suffix": "K MEDIAN", "bar_frac": 0.56, "color": GREEN},
+                          {"tag": "AGE 55-64", "label": "Top 10%: $2.5M", "val": 364, "prefix": "$", "suffix": "K MEDIAN", "bar_frac": 0.80, "color": GOLD},
+                          {"tag": "AGE 65-74", "label": "Top 10%: $3.2M", "val": 410, "prefix": "$", "suffix": "K MEDIAN", "bar_frac": 1.00, "color": GOLD, "is_hero": True},
+                      ],
+                  },
+                  {
+                      "slug": "million_by_age_65",
+                      "fmt": "v6_ladder",
+                      "broll_query": "money wealth clock dark",
+                      "pill_text": "SAVE THIS CHART",
+                      "hook_top": "Monthly Cash Needed to Hit $1M",
+                      "hook_sub": "Invested until age 65 (9% avg. return)",
+                      "source_short": "COMPOUND MATH",
+                      "accent_color": GREEN,
+                      "verdict_line": f"Starting at 40 costs {p40 // max(1, p20)}x more every month.",
+                      "verdict_color": RED,
+                      "opt_a": "1 • STARTED EARLY", "opt_b": "2 • STARTING NOW",
+                      "cta_footer": 'COMMENT YOUR AGE  •  SEND TO A FRIEND',
+                      "rows": [
+                          {"tag": "AGE 20", "label": "45 yrs compounding", "val": p20, "prefix": "$", "suffix": "/mo", "bar_frac": p20 / p40, "color": GREEN},
+                          {"tag": "AGE 25", "label": "40 yrs compounding", "val": p25, "prefix": "$", "suffix": "/mo", "bar_frac": p25 / p40, "color": GREEN},
+                          {"tag": "AGE 30", "label": "35 yrs compounding", "val": p30, "prefix": "$", "suffix": "/mo", "bar_frac": p30 / p40, "color": BLUE},
+                          {"tag": "AGE 35", "label": "30 yrs compounding", "val": p35, "prefix": "$", "suffix": "/mo", "bar_frac": p35 / p40, "color": GOLD},
+                          {"tag": "AGE 40", "label": "25 yrs compounding", "val": p40, "prefix": "$", "suffix": "/mo", "bar_frac": 1.00, "color": RED, "is_hero": True},
+                      ],
+                  },
+                  {
+                      "slug": "passive_income_4pct",
+                      "fmt": "v6_ladder",
+                      "broll_query": "beach luxury freedom sunset",
+                      "pill_text": "4% RULE MATH",
+                      "hook_top": "Portfolio Needed to Quit Your Job",
+                      "hook_sub": "Monthly passive income at 4% withdrawal",
+                      "source_short": "4% RULE",
+                      "accent_color": BLUE,
+                      "verdict_line": "Pick your freedom number before chasing hype.",
+                      "verdict_color": GREEN,
+                      "opt_a": "1 • $2.5K/MO", "opt_b": "2 • $5K+/MO",
+                      "cta_footer": 'WHICH ROW IS YOUR GOAL?  •  SAVE THIS',
+                      "rows": [
+                          {"tag": "$500 / MO", "label": "Covers bills & food", "val": 150, "prefix": "$", "suffix": "K", "bar_frac": 0.14, "color": BLUE},
+                          {"tag": "$1,000 / MO", "label": "Covers basic rent", "val": 300, "prefix": "$", "suffix": "K", "bar_frac": 0.28, "color": BLUE},
+                          {"tag": "$2,500 / MO", "label": "Lean freedom", "val": 750, "prefix": "$", "suffix": "K", "bar_frac": 0.50, "color": GREEN},
+                          {"tag": "$5,000 / MO", "label": "Full freedom", "val": 1.5, "prefix": "$", "suffix": "M", "decimals": 1, "bar_frac": 0.76, "color": GOLD},
+                          {"tag": "$10,000 / MO", "label": "Rich freedom", "val": 3.0, "prefix": "$", "suffix": "M", "decimals": 1, "bar_frac": 1.00, "color": GOLD, "is_hero": True},
+                      ],
+                  },
+                  {
+                      "slug": "salary_2019_vs_today",
+                      "fmt": "v6_ladder",
+                      "broll_query": "dollar bills inflation dark",
+                      "pill_text": "LIVE US CPI DATA",
+                      "hook_top": "Your 2019 Salary Isn't What You Think",
+                      "hook_sub": "What you must earn today just to break even",
+                      "source_short": "FRED CPI",
+                      "accent_color": RED,
+                      "verdict_line": f"Prices jumped +{(cpi_m - 1.0) * 100:.0f}% since 2019. Did your pay?",
+                      "verdict_color": RED,
+                      "opt_a": "1 • BEAT IT", "opt_b": "2 • FELL BEHIND",
+                      "cta_footer": 'TYPE "1" OR "2"  •  SEND TO A COWORKER',
+                      "rows": [
+                          {"tag": "$50K IN 2019", "label": "Same lifestyle today", "val": round(50 * cpi_m), "prefix": "$", "suffix": "K", "bar_frac": 0.25, "color": BLUE},
+                          {"tag": "$75K IN 2019", "label": "Same lifestyle today", "val": round(75 * cpi_m), "prefix": "$", "suffix": "K", "bar_frac": 0.42, "color": BLUE},
+                          {"tag": "$100K IN 2019", "label": "Same lifestyle today", "val": round(100 * cpi_m), "prefix": "$", "suffix": "K", "bar_frac": 0.60, "color": GOLD},
+                          {"tag": "$150K IN 2019", "label": "Same lifestyle today", "val": round(150 * cpi_m), "prefix": "$", "suffix": "K", "bar_frac": 0.82, "color": RED},
+                          {"tag": "$200K IN 2019", "label": "Same lifestyle today", "val": round(200 * cpi_m), "prefix": "$", "suffix": "K", "bar_frac": 1.00, "color": RED, "is_hero": True},
+                      ],
+                  },
+                  {
+                      "slug": "rule_of_72_double",
+                      "fmt": "v6_ladder",
+                      "broll_query": "bank vault finance dark",
+                      "pill_text": "RULE OF 72",
+                      "hook_top": "How Long to Double $10,000?",
+                      "hook_sub": "Why leaving money in the bank hurts",
+                      "source_short": "COMPOUND MATH",
+                      "accent_color": GREEN,
+                      "verdict_line": "Banks pay 0.5% and lend it out at 7%+.",
+                      "verdict_color": RED,
+                      "opt_a": "1 • INVEST IT", "opt_b": "2 • BANK CASH",
+                      "cta_footer": 'TYPE "1" OR "2"  •  SAVE THIS RULE',
+                      "rows": [
+                          {"tag": "BANK (0.5%)", "label": "Checking account", "val": 144, "prefix": "", "suffix": " YRS", "bar_frac": 1.00, "color": RED, "is_hero": True},
+                          {"tag": "HYSA (4%)", "label": "High-yield savings", "val": 18, "prefix": "", "suffix": " YRS", "bar_frac": 0.55, "color": GOLD},
+                          {"tag": "BONDS (5%)", "label": "Treasury yield", "val": 14.4, "prefix": "", "suffix": " YRS", "decimals": 1, "bar_frac": 0.44, "color": BLUE},
+                          {"tag": "S&P 500 (10%)", "label": "Historical average", "val": 7.2, "prefix": "", "suffix": " YRS", "decimals": 1, "bar_frac": 0.25, "color": GREEN},
+                          {"tag": "GROWTH (15%)", "label": "High-risk equity", "val": 4.8, "prefix": "", "suffix": " YRS", "decimals": 1, "bar_frac": 0.16, "color": GREEN},
+                      ],
+                  },
+              ]
+
+
+          # ------------------------------------------
+          # FORMAT B: TRAP MATH (GİZLİ MALİYET / DM PAYLAŞIM)
+          # ------------------------------------------
+          def _build_trap_stories():
+              # 1) $400K Konut Kredisi (6.5% APR, 30 Yıl) - kesin amortisman
+              p_m, r_m, n_m = 400_000.0, 0.065 / 12.0, 360
+              pmt_m = p_m * (r_m * (1.0 + r_m) ** n_m) / ((1.0 + r_m) ** n_m - 1.0)
+              bal = p_m
+              int_y1_10 = int_y11_20 = int_y21_30 = 0.0
+              for m in range(1, n_m + 1):
+                  interest = bal * r_m
+                  bal -= (pmt_m - interest)
+                  if m <= 120:
+                      int_y1_10 += interest
+                  elif m <= 240:
+                      int_y11_20 += interest
+                  else:
+                      int_y21_30 += interest
+              tot_int_m = int(round(int_y1_10 + int_y11_20 + int_y21_30))
+              tot_paid_m = int(round(p_m + tot_int_m))
+
+              # 2) $40K Araba Kredisi (7.5% APR, 72 Ay) + 6 yıllık gerçek nakit çıkış
+              p_c, r_c, n_c = 40_000.0, 0.075 / 12.0, 72
+              pmt_c = p_c * (r_c * (1.0 + r_c) ** n_c) / ((1.0 + r_c) ** n_c - 1.0)
+              car_int = int(round(pmt_c * n_c - p_c))
+              car_ins = 14_400  # $200/mo x 72
+              car_run = 18_000  # $250/mo fuel+maint x 72
+              car_tot = int(p_c) + car_int + car_ins + car_run
+
+              # 3) $10K Kredi Kartı Asgari Ödeme (24% APR, interest + 1% principal, min $25)
+              bal_cc, r_cc = 10_000.0, 0.24 / 12.0
+              cc_int_1_5 = cc_int_6_15 = cc_int_rest = 0.0
+              months_cc = 0
+              while bal_cc > 1.0 and months_cc < 600:
+                  months_cc += 1
+                  intr = bal_cc * r_cc
+                  pay = max(25.0, intr + bal_cc * 0.01)
+                  pay = min(pay, bal_cc + intr)
+                  bal_cc = bal_cc + intr - pay
+                  if months_cc <= 60:
+                      cc_int_1_5 += intr
+                  elif months_cc <= 180:
+                      cc_int_6_15 += intr
+                  else:
+                      cc_int_rest += intr
+              cc_yrs = max(1, round(months_cc / 12.0))
+              cc_tot_int = int(round(cc_int_1_5 + cc_int_6_15 + cc_int_rest))
+
+              # 4) Günde $20 ($600/ay) 20 yıl boyunca %9 yatırılırsa
+              def _fv_mo(pmt, yrs, rate=0.09):
+                  rm = rate / 12.0
+                  return int(round(pmt * (((1.0 + rm) ** (yrs * 12) - 1.0) / rm)))
+
+              d1, d5, d10, d20 = _fv_mo(600, 1), _fv_mo(600, 5), _fv_mo(600, 10), _fv_mo(600, 20)
+
+              return [
+                  {
+                      "slug": "mortgage_400k_trap",
+                      "fmt": "v6_trap",
+                      "broll_query": "modern house architecture night",
+                      "pill_text": "THE BANK'S CUT",
+                      "hook_top": "What a $400K Mortgage Really Costs",
+                      "hook_sub": "30-year loan at 6.5% APR (real math)",
+                      "source_short": "AMORTIZATION",
+                      "accent_color": RED,
+                      "counter_mode": "sum",
+                      "counter_label": "TOTAL PAID TO BANK",
+                      "counter_badge": f"${int(round(pmt_m)):,}/MO",
+                      "verdict_line": f"You paid ${tot_int_m // 1000}K in interest — a 2nd house.",
+                      "verdict_color": RED,
+                      "opt_a": "1 • BUY HOME", "opt_b": "2 • RENT & INVEST",
+                      "cta_footer": 'SEND TO A HOMEBUYER  •  TYPE "1" OR "2"',
+                      "layers": [
+                          {"name": "Loan Principal", "sub": "THE HOUSE", "val": 400000, "prefix": "$", "suffix": "", "bar_frac": 0.80, "color": BLUE},
+                          {"name": "Years 1-10 Interest", "sub": "FRONT-LOADED", "val": int(round(int_y1_10)), "prefix": "+$", "suffix": "", "bar_frac": 0.62, "color": RED},
+                          {"name": "Years 11-20 Interest", "sub": "HIDDEN COST", "val": int(round(int_y11_20)), "prefix": "+$", "suffix": "", "bar_frac": 0.48, "color": RED},
+                          {"name": "Years 21-30 Interest", "sub": "FINAL DECADE", "val": int(round(int_y21_30)), "prefix": "+$", "suffix": "", "bar_frac": 0.25, "color": GOLD},
+                      ],
+                      "summary_extra": f"Total paid on $400,000 mortgage at 6.5% over 30 years: ${tot_paid_m:,} (${tot_int_m:,} interest).",
+                  },
+                  {
+                      "slug": "car_loan_40k_trap",
+                      "fmt": "v6_trap",
+                      "broll_query": "luxury car night highway",
+                      "pill_text": "THE CAR TRAP",
+                      "hook_top": "Your $40K Car Actually Costs This",
+                      "hook_sub": "6-year loan (7.5%) + real cash outflow",
+                      "source_short": "6-YEAR COST",
+                      "accent_color": RED,
+                      "counter_mode": "sum",
+                      "counter_label": "6-YEAR TOTAL CASH OUT",
+                      "counter_badge": f"${int(round(pmt_c)):,}/MO LOAN",
+                      "verdict_line": f"${car_tot // 1000}K spent for a car worth ~$16K later.",
+                      "verdict_color": RED,
+                      "opt_a": "1 • USED CASH CAR", "opt_b": "2 • FINANCE NEW",
+                      "cta_footer": 'SEND TO A CAR BUYER  •  TYPE "1" OR "2"',
+                      "layers": [
+                          {"name": "Car Sticker Price", "sub": "FINANCED", "val": 40000, "prefix": "$", "suffix": "", "bar_frac": 1.00, "color": BLUE},
+                          {"name": "6-Yr Loan Interest", "sub": "7.5% APR", "val": car_int, "prefix": "+$", "suffix": "", "bar_frac": 0.30, "color": GOLD},
+                          {"name": "Insurance (6 Yrs)", "sub": "~$200/MO", "val": car_ins, "prefix": "+$", "suffix": "", "bar_frac": 0.42, "color": RED},
+                          {"name": "Gas & Maint (6 Yrs)", "sub": "~$250/MO", "val": car_run, "prefix": "+$", "suffix": "", "bar_frac": 0.52, "color": RED},
+                      ],
+                      "summary_extra": f"Total 6-year cash outflow on a $40K car at 7.5% APR: ${car_tot:,} (including ${car_int:,} interest).",
+                  },
+                  {
+                      "slug": "credit_card_10k_trap",
+                      "fmt": "v6_trap",
+                      "broll_query": "credit card payment dark",
+                      "pill_text": "DEBT MATH",
+                      "hook_top": "$10,000 Credit Card: Minimum Payments",
+                      "hook_sub": "At 24% APR — watch how long it traps you",
+                      "source_short": f"{cc_yrs} YEARS",
+                      "accent_color": RED,
+                      "counter_mode": "sum",
+                      "counter_label": "TOTAL PAID TO BANK",
+                      "counter_badge": f"{cc_yrs} YRS TO PAY OFF",
+                      "verdict_line": f"Minimums cost ${cc_tot_int:,} extra over {cc_yrs} years.",
+                      "verdict_color": RED,
+                      "opt_a": "1 • PAY FULL", "opt_b": "2 • CARRY DEBT",
+                      "cta_footer": 'SEND TO SOMEONE WITH CC DEBT  •  SAVE',
+                      "layers": [
+                          {"name": "Original Balance", "sub": "24% APR", "val": 10000, "prefix": "$", "suffix": "", "bar_frac": 0.90, "color": BLUE},
+                          {"name": "Years 1-5 Interest", "sub": "COMPOUNDING", "val": int(round(cc_int_1_5)), "prefix": "+$", "suffix": "", "bar_frac": 0.82, "color": RED},
+                          {"name": "Years 6-15 Interest", "sub": "DEBT TRAP", "val": int(round(cc_int_6_15)), "prefix": "+$", "suffix": "", "bar_frac": 0.56, "color": RED},
+                          {"name": "Final Years Interest", "sub": "STILL PAYING", "val": int(round(cc_int_rest)), "prefix": "+$", "suffix": "", "bar_frac": 0.22, "color": GOLD},
+                      ],
+                      "summary_extra": f"$10,000 card at 24% APR on minimums takes ~{cc_yrs} years and costs ${10000 + cc_tot_int:,} total.",
+                  },
+                  {
+                      "slug": "daily_20_habit_20y",
+                      "fmt": "v6_trap",
+                      "broll_query": "coffee shop night city",
+                      "pill_text": "$20 A DAY MATH",
+                      "hook_top": "What $20/Day Actually Costs You",
+                      "hook_sub": "$600/mo invested at 9% avg. return",
+                      "source_short": "20-YEAR MATH",
+                      "accent_color": GREEN,
+                      "counter_mode": "milestone",
+                      "counter_label": "INVESTED WEALTH LOST",
+                      "counter_badge": "$600 / MONTH",
+                      "verdict_line": f"Small daily habits quietly cost ${d20 // 1000}K.",
+                      "verdict_color": GOLD,
+                      "opt_a": "1 • INVEST $20", "opt_b": "2 • ENJOY LIFE",
+                      "cta_footer": 'TYPE "1" OR "2" BELOW  •  SEND TO A FRIEND',
+                      "layers": [
+                          {"name": "After 1 Year", "sub": "$7.2K IN", "val": d1, "prefix": "$", "suffix": "", "bar_frac": 0.12, "color": BLUE},
+                          {"name": "After 5 Years", "sub": "$36K IN", "val": d5, "prefix": "$", "suffix": "", "bar_frac": 0.26, "color": BLUE},
+                          {"name": "After 10 Years", "sub": "$72K IN", "val": d10, "prefix": "$", "suffix": "", "bar_frac": 0.48, "color": GREEN},
+                          {"name": "After 20 Years", "sub": "$144K IN", "val": d20, "prefix": "$", "suffix": "", "bar_frac": 1.00, "color": GOLD},
+                      ],
+                      "summary_extra": f"$600/month ($20/day) compounded at 9% grows to ${d20:,} in 20 years.",
+                  },
+              ]
+
+
+          # ------------------------------------------
+          # FORMAT C: BAR RACE HİKÂYELERİ (V5.1 UPGRADED)
+          # ------------------------------------------
+          V5_STORIES = [
+              {
+                  "slug": "iphone_vs_aapl",
+                  "broll_query": "smartphone technology dark",
+                  "hook_top": "Buying an iPhone Cost You How Much?",
+                  "hook_sub": "$750 in 2016: iPhone vs. Apple Stock",
+                  "verdict_tpl": "One phone upgrade cost you {gap}.",
+                  "start_date": "2016-09-16",
+                  "start_cap": 750.0,
+                  "assets": [
+                      {"name": "APPLE STOCK", "sub": "AAPL", "ticker": "AAPL", "color": GREEN},
+                      {"name": "S&P 500", "sub": "SPY", "ticker": "SPY", "color": BLUE},
+                      {"name": "iPHONE VALUE", "sub": "EST.", "synthetic": "depreciate", "end_ratio": 0.12, "color": RED},
+                  ],
+                  "opt_a": "1 • APPLE STOCK", "opt_b": "2 • THE IPHONE",
+              },
+              {
+                  "slug": "10y_cash_gold_btc",
+                  "broll_query": "gold finance dark",
+                  "hook_top": "Your Bank Account Lied to You",
+                  "hook_sub": "$1,000 since 2016: Cash vs. Gold vs. BTC",
+                  "verdict_tpl": "Keeping cash 'safe' left {gap} behind.",
+                  "start_date": "2016-01-04",
+                  "start_cap": 1000.0,
+                  "assets": [
+                      {"name": "BITCOIN", "sub": "BTC", "ticker": "BTC-USD", "color": GOLD},
+                      {"name": "GOLD", "sub": "XAU", "ticker": "GC=F", "color": GREEN},
+                      {"name": "US CASH", "sub": "REAL", "synthetic": "cash_real", "color": RED},
+                  ],
+                  "opt_a": "1 • TEAM BTC", "opt_b": "2 • TEAM GOLD",
+              },
+              {
+                  "slug": "ps5_vs_nvda",
+                  "broll_query": "gaming neon dark",
+                  "hook_top": "Gamers Hate Seeing This Chart",
+                  "hook_sub": "$500 on PS5 launch day (2020) vs. NVDA",
+                  "verdict_tpl": "Nvidia crushed the PS5 by {ratio}.",
+                  "start_date": "2020-11-12",
+                  "start_cap": 500.0,
+                  "assets": [
+                      {"name": "NVIDIA", "sub": "NVDA", "ticker": "NVDA", "color": GREEN},
+                      {"name": "SONY", "sub": "SONY", "ticker": "SONY", "color": BLUE},
+                      {"name": "PS5 RESALE", "sub": "EST.", "synthetic": "depreciate", "end_ratio": 0.52, "color": RED},
+                  ],
+                  "opt_a": "1 • BUY NVDA", "opt_b": "2 • BUY PS5",
+              },
+              {
+                  "slug": "tesla_car_vs_stock",
+                  "broll_query": "luxury car night highway",
+                  "hook_top": "Drive a Tesla or Own the Stock?",
+                  "hook_sub": "$40,000 in 2019: Car vs. TSLA vs. Gold",
+                  "verdict_tpl": "The car lost value. TSLA won by {ratio}.",
+                  "start_date": "2019-06-03",
+                  "start_cap": 40000.0,
+                  "assets": [
+                      {"name": "TESLA STOCK", "sub": "TSLA", "ticker": "TSLA", "color": GREEN},
+                      {"name": "GOLD", "sub": "XAU", "ticker": "GC=F", "color": GOLD},
+                      {"name": "CAR VALUE", "sub": "EST.", "synthetic": "depreciate", "end_ratio": 0.40, "color": RED},
+                  ],
+                  "opt_a": "1 • OWN TSLA", "opt_b": "2 • DRIVE CAR",
+              },
+              {
+                  "slug": "chip_war_nvda_amd_intc",
+                  "broll_query": "computer server data center",
+                  "hook_top": "One Chip Stock Destroyed Them All",
+                  "hook_sub": "$10,000 over 5Y: Nvidia vs. AMD vs. Intel",
+                  "verdict_tpl": "Picking the wrong chip cost {gap}.",
+                  "start_date": "5y",
+                  "start_cap": 10000.0,
+                  "assets": [
+                      {"name": "NVIDIA", "sub": "NVDA", "ticker": "NVDA", "color": GREEN},
+                      {"name": "AMD", "sub": "AMD", "ticker": "AMD", "color": BLUE},
+                      {"name": "INTEL", "sub": "INTC", "ticker": "INTC", "color": RED},
+                  ],
+                  "opt_a": "1 • NVIDIA", "opt_b": "2 • INTEL BET",
+              },
+              {
+                  "slug": "5y_inflation_10k",
+                  "broll_query": "dollar bills money dark",
+                  "hook_top": "Holding Cash Is Quietly Robbing You",
+                  "hook_sub": "$10,000 over 5Y (Real CPI-Adjusted Value)",
+                  "verdict_tpl": "Staying in cash cost you {gap}.",
+                  "start_date": "5y",
+                  "start_cap": 10000.0,
+                  "cpi_adjust_all": True,
+                  "assets": [
+                      {"name": "GOLD", "sub": "REAL", "ticker": "GC=F", "color": GOLD},
+                      {"name": "S&P 500", "sub": "REAL", "ticker": "SPY", "color": BLUE},
+                      {"name": "US CASH", "sub": "REAL", "synthetic": "cash_real", "color": RED},
+                  ],
+                  "opt_a": "1 • OWN GOLD", "opt_b": "2 • HOLD CASH",
+              },
+              {
+                  "slug": "crypto_war_5y",
+                  "broll_query": "cryptocurrency bitcoin dark",
+                  "hook_top": "Altcoin Holders Won't Like This",
+                  "hook_sub": "$10,000 over 5Y: BTC vs. ETH vs. SOL",
+                  "verdict_tpl": "The wrong coin cost you {gap}.",
+                  "start_date": "5y",
+                  "start_cap": 10000.0,
+                  "assets": [
+                      {"name": "BITCOIN", "sub": "BTC", "ticker": "BTC-USD", "color": GOLD},
+                      {"name": "SOLANA", "sub": "SOL", "ticker": "SOL-USD", "color": PURPLE},
+                      {"name": "ETHEREUM", "sub": "ETH", "ticker": "ETH-USD", "color": BLUE},
+                  ],
+                  "opt_a": "1 • ONLY BTC", "opt_b": "2 • ALTCOINS",
+              },
+              {
+                  "slug": "safe_haven_5y",
+                  "broll_query": "gold bars vault dark",
+                  "hook_top": "Bonds Were Supposed to Be 'Safe'",
+                  "hook_sub": "$10,000 over 5Y: Gold vs. Silver vs. Bonds",
+                  "verdict_tpl": "The 'safe' trade lost by {gap}.",
+                  "start_date": "5y",
+                  "start_cap": 10000.0,
+                  "assets": [
+                      {"name": "GOLD", "sub": "XAU", "ticker": "GC=F", "color": GOLD},
+                      {"name": "SILVER", "sub": "XAG", "ticker": "SI=F", "color": BLUE},
+                      {"name": "20Y BONDS", "sub": "TLT", "ticker": "TLT", "color": RED},
+                  ],
+                  "opt_a": "1 • BUY GOLD", "opt_b": "2 • BUY BONDS",
+              },
+          ]
+
+
+          def _fetch_v5_story_dataframe(story):
+              start_cfg = story["start_date"]
+              end_cfg = story.get("end_date")
+              start_cap = float(story["start_cap"])
+
+              series_map = {}
+              for asset in story["assets"]:
+                  tk = asset.get("ticker")
+                  if not tk:
+                      continue
+                  t_obj = yf.Ticker(tk)
+                  if start_cfg in ("3y", "5y", "10y"):
+                      hist = t_obj.history(period=start_cfg, auto_adjust=True)["Close"].dropna()
+                  elif end_cfg:
+                      hist = t_obj.history(start=start_cfg, end=end_cfg, auto_adjust=True)["Close"].dropna()
+                  else:
+                      hist = t_obj.history(start=start_cfg, auto_adjust=True)["Close"].dropna()
+                  if len(hist) < 30:
+                      raise RuntimeError(f"Yetersiz veri: {tk}")
+                  series_map[asset["name"]] = clean_index(hist)
+
+              all_idx = sorted(set().union(*[s.index for s in series_map.values()]))
+              idx_dt = pd.DatetimeIndex(all_idx)
+              max_start = max(s.index[0] for s in series_map.values())
+              idx_dt = idx_dt[idx_dt >= max_start]
+              df = pd.DataFrame({k: s.reindex(idx_dt).ffill().bfill() for k, s in series_map.items()}, index=idx_dt).dropna()
+
+              needs_cpi = story.get("cpi_adjust_all") or any(a.get("synthetic") == "cash_real" for a in story["assets"])
+              cpi_f = pd.Series(1.0, index=df.index)
+              if needs_cpi:
+                  try:
+                      years_span = max(6, int((df.index[-1] - df.index[0]).days / 365.25) + 2)
+                      cpi = clean_index(fetch_fred("CPIAUCSL", years_back=years_span))
+                      cpi_al = cpi.reindex(df.index, method="ffill").bfill()
+                      cpi_f = cpi_al / float(cpi_al.iloc[0])
+                  except Exception:
+                      yrs = (df.index - df.index[0]).days / 365.25
+                      cpi_f = pd.Series((1.036 ** yrs), index=df.index)
+
+              eq_cols = {}
+              total_days = max(1.0, float((df.index[-1] - df.index[0]).days))
+              elapsed_frac = (df.index - df.index[0]).days / total_days
+
+              for asset in story["assets"]:
+                  nm = asset["name"]
+                  if asset.get("ticker"):
+                      s = df[nm]
+                      eq = start_cap * (s / float(s.iloc[0]))
+                      if story.get("cpi_adjust_all"):
+                          eq = eq / cpi_f
+                      eq_cols[nm] = eq
+                  elif asset.get("synthetic") == "cash_real":
+                      eq_cols[nm] = start_cap / cpi_f
+                  elif asset.get("synthetic") == "depreciate":
+                      end_r = float(asset.get("end_ratio", 0.25))
+                      curve = end_r + (1.0 - end_r) * np.exp(-2.8 * elapsed_frac)
+                      eq_cols[nm] = pd.Series(start_cap * curve, index=df.index)
+
+              return pd.DataFrame(eq_cols, index=df.index).dropna()
+
+
+          def _build_v5_race_payload(story, eq_df, race_dur=5.4, total_sec=7.8):
+              n_steps = 90
+              n_rows = len(eq_df)
+              idxs = np.unique(np.round(np.linspace(0, n_rows - 1, n_steps)).astype(int))
+              n_steps = len(idxs)
+              sampled = eq_df.iloc[idxs]
+              dates_fmt = [d.strftime("%b %Y").upper() for d in sampled.index]
+
+              names = [a["name"] for a in story["assets"]]
+              vals_matrix = np.array([[float(sampled[nm].iloc[i]) for i in range(n_steps)] for nm in names])
+
+              init_probe = min(4, n_steps - 1)
+              raw_ranks = np.zeros_like(vals_matrix)
+              leader_seq = []
+              for i in range(n_steps):
+                  vec = vals_matrix[:, init_probe] if i == 0 else vals_matrix[:, i]
+                  order = np.argsort(-vec, kind="stable")
+                  leader_seq.append(int(order[0]))
+                  for rank_pos, asset_idx in enumerate(order):
+                      raw_ranks[asset_idx, i] = float(rank_pos)
+
+              smooth_ranks = np.zeros_like(raw_ranks)
+              smooth_ranks[:, 0] = raw_ranks[:, 0]
+              alpha = 0.48
+              for i in range(1, n_steps):
+                  cand = alpha * raw_ranks[:, i] + (1.0 - alpha) * smooth_ranks[:, i - 1]
+                  ord_c = np.argsort(cand)
+                  for k in range(1, len(ord_c)):
+                      prev_i, cur_i = ord_c[k - 1], ord_c[k]
+                      if cand[cur_i] - cand[prev_i] < 0.72:
+                          mid = 0.5 * (cand[prev_i] + cand[cur_i])
+                          cand[prev_i] = max(0.0, mid - 0.36)
+                          cand[cur_i] = min(float(len(ord_c) - 1), mid + 0.36)
+                  smooth_ranks[:, i] = cand
+              smooth_ranks[:, -1] = raw_ranks[:, -1]
+
+              overtake_times = []
+              twist_year = None
+              last_ot = -1.0
+              for i in range(3, n_steps):
+                  if leader_seq[i] != leader_seq[i - 1]:
+                      t_ot = (i / float(n_steps - 1)) * race_dur
+                      if t_ot - last_ot >= 0.60:
+                          overtake_times.append(round(t_ot, 3))
+                          last_ot = t_ot
+                          twist_year = sampled.index[i].strftime("%Y")
+
+              if not twist_year:
+                  max_series = np.max(vals_matrix, axis=0)
+                  jumps = np.diff(max_series)
+                  best_i = int(np.argmax(jumps)) + 1 if len(jumps) else n_steps // 2
+                  twist_year = sampled.index[min(best_i, n_steps - 1)].strftime("%Y")
+
+              step_max = np.max(vals_matrix, axis=0)
+              smooth_max = np.zeros(n_steps)
+              smooth_max[0] = step_max[0]
+              for i in range(1, n_steps):
+                  smooth_max[i] = max(step_max[i], 0.82 * smooth_max[i - 1] + 0.18 * step_max[i])
+
+              final_vals = [(a["name"], float(vals_matrix[idx, -1]), a["color"]) for idx, a in enumerate(story["assets"])]
+              final_vals.sort(key=lambda x: x[1], reverse=True)
+              win_n, win_v, win_col = final_vals[0]
+              lag_n, lag_v, _ = final_vals[-1]
+              ratio = win_v / max(1.0, lag_v)
+              diff_d = int(round(win_v - lag_v))
+
+              tpl = story.get("verdict_tpl")
+              if tpl:
+                  verdict_line = tpl.format(winner=win_n.title(), loser=lag_n.title(), gap=f"${diff_d:,}", ratio=f"{ratio:.1f}x")
+              elif ratio >= 2.2:
+                  verdict_line = f"{win_n.title()} crushed {lag_n.title()} by {ratio:.1f}x."
+              else:
+                  verdict_line = f"Playing it 'safe' cost you ${diff_d:,}."
+
+              pill_text = f"WAIT FOR {twist_year}" if int(twist_year) > sampled.index[0].year else "WATCH TO THE END"
+
+              items_cfg = []
+              for idx, a in enumerate(story["assets"]):
+                  items_cfg.append({
+                      "name": a["name"],
+                      "sub": a.get("sub", ""),
+                      "color": a["color"],
+                      "values": [round(float(v), 1) for v in vals_matrix[idx]],
+                      "smooth_ranks": [round(float(r), 3) for r in smooth_ranks[idx]],
+                  })
+
+              start_yr = sampled.index[0].strftime("%Y")
+              end_yr = sampled.index[-1].strftime("%Y")
+              canvas_cfg = {
+                  "visual_mode": "race",
+                  "brand_bar": "DATATAPE LIVE RACE  •  @datatape.official",
+                  "total_sec": total_sec,
+                  "race_dur": race_dur,
+                  "reveal_time": round(race_dur + 0.05, 2),
+                  "n_steps": n_steps,
+                  "start_cap": float(story["start_cap"]),
+                  "start_label": f"{start_yr} → {end_yr}",
+                  "pill_text": pill_text,
+                  "hook_top": story["hook_top"],
+                  "hook_sub": story["hook_sub"],
+                  "verdict_line": verdict_line,
+                  "verdict_color": win_col if win_v >= story["start_cap"] else RED,
+                  "opt_a": story["opt_a"],
+                  "opt_b": story["opt_b"],
+                  "cta_footer": 'TYPE "1" OR "2" BELOW  •  SEND TO A FRIEND',
+                  "dates": dates_fmt,
+                  "smooth_max": [round(float(x), 1) for x in smooth_max],
+                  "overtake_times": overtake_times,
+                  "items": items_cfg,
+              }
+
+              summary = (
+                  f"Story: {story['hook_top']} ({start_yr} to {end_yr})\n"
+                  f"Starting Amount: ${int(round(story['start_cap'])):,}\n"
+                  + "\n".join([f"- {n}: Final value ${v:,.0f} ({(v / story['start_cap'] - 1.0) * 100:+.0f}%)" for n, v, _ in final_vals])
+                  + f"\nOn-screen headline: {story['hook_top']} — {story['hook_sub']}\n"
+                  + f"On-screen verdict: {verdict_line}\n"
+                  + f"On-screen comment buttons: {story['opt_a']} vs {story['opt_b']} (ask viewers to comment 1 or 2)"
+              )
+              return canvas_cfg, summary, verdict_line, win_col, overtake_times
+
+
+          def build_reel(filename="reel.mp4"):
+              global _LAST_REEL_PICK
+              forced_fmt = os.environ.get("REEL_FORMAT", "auto").strip().lower()
+              history = _load_reel_history()
+              recent_keys = _recent_reel_keys(history, days=21)
+              day_idx = datetime.now(timezone.utc).timetuple().tm_yday
+
+              ladder_stories = _build_ladder_stories()
+              trap_stories = _build_trap_stories()
+
+              # Akıllı 3'lü format rotasyonu: ladder -> trap -> race (son format asla üst üste gelmez)
+              last_fmt = history[-1].get("fmt") if history else ""
+              if forced_fmt in ("ladder", "v6_ladder"):
+                  target_mode = "v6_ladder"
+              elif forced_fmt in ("trap", "v6_trap"):
+                  target_mode = "v6_trap"
+              elif forced_fmt in ("race", "v5_race"):
+                  target_mode = "v5_race"
+              elif forced_fmt != "auto":
+                  if any(forced_fmt in s["slug"] for s in ladder_stories):
+                      target_mode = "v6_ladder"
+                  elif any(forced_fmt in s["slug"] for s in trap_stories):
+                      target_mode = "v6_trap"
+                  else:
+                      target_mode = "v5_race"
+              else:
+                  cycle = {"v5_race": "v6_ladder", "v6_ladder": "v6_trap", "v6_trap": "v5_race"}
+                  target_mode = cycle.get(last_fmt, "v6_ladder")
+
+              if target_mode == "v6_ladder":
+                  chosen = next((s for s in ladder_stories if forced_fmt != "auto" and forced_fmt in s["slug"]), None)
+                  if not chosen:
+                      avail = [s for s in ladder_stories if f"v6:{s['slug']}" not in recent_keys] or ladder_stories
+                      chosen = avail[0]
+                  _LAST_REEL_PICK = {"fmt": "v6_ladder", "key": f"v6:{chosen['slug']}"}
+                  print("Seçilen V6 Ladder Reels hikâyesi:", chosen["slug"])
+
+                  total_sec = 7.4
+                  reveal_time = 4.60
+                  rows_cfg = []
+                  hit_times = []
+                  for idx, r in enumerate(chosen["rows"]):
+                      et = round(0.20 + idx * 0.80, 2)
+                      hit_times.append(et)
+                      r_copy = dict(r)
+                      r_copy["enter_t"] = et
+                      rows_cfg.append(r_copy)
+
+                  canvas_cfg = {
+                      "visual_mode": "ladder",
+                      "brand_bar": "DATATAPE REALITY  •  @datatape.official",
+                      "total_sec": total_sec,
+                      "reveal_time": reveal_time,
+                      "pill_text": chosen["pill_text"],
+                      "hook_top": chosen["hook_top"],
+                      "hook_sub": chosen["hook_sub"],
+                      "source_short": chosen["source_short"],
+                      "accent_color": chosen["accent_color"],
+                      "verdict_line": chosen["verdict_line"],
+                      "verdict_color": chosen["verdict_color"],
+                      "opt_a": chosen["opt_a"],
+                      "opt_b": chosen["opt_b"],
+                      "cta_footer": chosen["cta_footer"],
+                      "rows": rows_cfg,
+                  }
+                  row_lines = "\n".join([f"- {r['tag']} ({r['label']}): {r.get('prefix','')}{r['val']}{r.get('suffix','')}" for r in chosen["rows"]])
+                  summary = (
+                      f"Topic: {chosen['hook_top']} — {chosen['hook_sub']}\n{row_lines}\n"
+                      f"On-screen verdict: {chosen['verdict_line']}\n"
+                      f"On-screen comment buttons: {chosen['opt_a']} vs {chosen['opt_b']} (invite viewers to save & comment)"
+                  )
+                  verdict_line = chosen["verdict_line"]
+                  accent_hex = chosen["accent_color"]
+                  broll_query = chosen.get("broll_query", "finance city night")
+                  topic_label = chosen["hook_top"]
+
+              elif target_mode == "v6_trap":
+                  chosen = next((s for s in trap_stories if forced_fmt != "auto" and forced_fmt in s["slug"]), None)
+                  if not chosen:
+                      avail = [s for s in trap_stories if f"v6:{s['slug']}" not in recent_keys] or trap_stories
+                      chosen = avail[0]
+                  _LAST_REEL_PICK = {"fmt": "v6_trap", "key": f"v6:{chosen['slug']}"}
+                  print("Seçilen V6 Trap-Math Reels hikâyesi:", chosen["slug"])
+
+                  total_sec = 7.5
+                  reveal_time = 4.65
+                  layers_cfg = []
+                  hit_times = []
+                  for idx, ly in enumerate(chosen["layers"]):
+                      et = round(0.25 + idx * 1.00, 2)
+                      hit_times.append(et)
+                      l_copy = dict(ly)
+                      l_copy["enter_t"] = et
+                      layers_cfg.append(l_copy)
+
+                  canvas_cfg = {
+                      "visual_mode": "trap",
+                      "brand_bar": "DATATAPE MONEY MATH  •  @datatape.official",
+                      "total_sec": total_sec,
+                      "reveal_time": reveal_time,
+                      "pill_text": chosen["pill_text"],
+                      "hook_top": chosen["hook_top"],
+                      "hook_sub": chosen["hook_sub"],
+                      "source_short": chosen["source_short"],
+                      "accent_color": chosen["accent_color"],
+                      "counter_mode": chosen.get("counter_mode", "sum"),
+                      "counter_label": chosen["counter_label"],
+                      "counter_badge": chosen.get("counter_badge", ""),
+                      "verdict_line": chosen["verdict_line"],
+                      "verdict_color": chosen["verdict_color"],
+                      "opt_a": chosen["opt_a"],
+                      "opt_b": chosen["opt_b"],
+                      "cta_footer": chosen["cta_footer"],
+                      "layers": layers_cfg,
+                  }
+                  layer_lines = "\n".join([f"- {ly['name']}: {ly.get('prefix','')}{ly['val']:,}{ly.get('suffix','')}" for ly in chosen["layers"]])
+                  summary = (
+                      f"Topic: {chosen['hook_top']} — {chosen['hook_sub']}\n{chosen['summary_extra']}\n{layer_lines}\n"
+                      f"On-screen verdict: {chosen['verdict_line']}\n"
+                      f"On-screen comment buttons: {chosen['opt_a']} vs {chosen['opt_b']}"
+                  )
+                  verdict_line = chosen["verdict_line"]
+                  accent_hex = chosen["accent_color"]
+                  broll_query = chosen.get("broll_query", "money city night")
+                  topic_label = chosen["hook_top"]
+
+              else:
+                  chosen = next((s for s in V5_STORIES if forced_fmt != "auto" and forced_fmt in s["slug"]), None)
+                  if not chosen:
+                      avail = [s for s in V5_STORIES if f"v5:{s['slug']}" not in recent_keys] or list(V5_STORIES)
+                      chosen = avail[day_idx % len(avail)]
+                  eq_df = None
+                  for st in [chosen] + [s for s in V5_STORIES if s["slug"] != chosen["slug"]]:
+                      try:
+                          eq_df = _fetch_v5_story_dataframe(st)
+                          chosen = st
+                          break
+                      except Exception as e:
+                          print(f"V6 Race hikâye atlandı ({st['slug']}):", e)
+                  if eq_df is None:
+                      raise RuntimeError("Hiçbir Bar-Race hikâyesi için piyasa verisi çekilemedi.")
+
+                  _LAST_REEL_PICK = {"fmt": "v5_race", "key": f"v5:{chosen['slug']}"}
+                  print("Seçilen V6 Race Reels hikâyesi:", chosen["slug"])
+                  total_sec = 7.8
+                  canvas_cfg, summary, verdict_line, accent_hex, hit_times = _build_v5_race_payload(
+                      chosen, eq_df, race_dur=5.4, total_sec=total_sec
+                  )
+                  broll_query = chosen.get("broll_query", "finance city night")
+                  topic_label = f"{chosen['hook_top']} ({canvas_cfg['start_label']})"
+
+              broll_mp4 = _fetch_pexels_broll(broll_query)
+              raw_video = _render_v6_canvas_pipe(canvas_cfg, broll_mp4=broll_mp4, out_mp4="reel_silent.mp4", fps=30)
+
+              # Varsayılan: dahili 124 BPM koyu bas + mekanik SFX (ağır ambient MP3 videoyu yavaşlatmaz)
+              use_custom_bgm = os.environ.get("REEL_USE_BGM", "false").strip().lower() == "true"
+              music_file = _pick_music_file() if use_custom_bgm else None
+              sfx_wav = _generate_v6_audio(
+                  canvas_cfg["total_sec"],
+                  canvas_cfg["reveal_time"],
+                  hit_times,
+                  include_beat=(music_file is None),
+                  out_wav="reel_v6_audio.wav",
+              )
+              _mux_v6_video_audio(raw_video, filename, sfx_wav, duration_sec=canvas_cfg["total_sec"], music_file=music_file)
+
+              cover_file = None
+              try:
+                  cover_file = _build_v6_reel_cover(
+                      canvas_cfg["hook_top"],
+                      canvas_cfg["hook_sub"],
+                      canvas_cfg["pill_text"],
+                      verdict_line,
+                      accent_hex=accent_hex,
+                  )
+              except Exception as e:
+                  print("V6 Reels kapak üretimi atlandı:", e)
+
+              return filename, cover_file, topic_label, summary
+
+
+          '''
+
+          pat_reels = re.compile(
+              r'# =+\n# V[0-9][^\n]*\n# =+\n.*?(?=# =+\n# CLOUDINARY \+ INSTAGRAM PAYLAŞIM MOTORLARI)',
+              re.DOTALL,
+          )
+          src, n_reels = pat_reels.subn(lambda _m: V6_BLOCK, src, count=1)
+          if n_reels != 1:
+              print("HATA: Reels motor bloğu bulunamadı. Dosyadaki V5/V6 başlığını kontrol et.")
+              sys.exit(1)
+
+          with open(target, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          py_compile.compile(target, doraise=True)
+          print(f"BAŞARILI: '{target}' V6 Çoklu Viral Motora (Ladder + Trap Math + Bar Race) güncellendi.")
+          PYEOF
+
+      - name: Değişikliği commit'le
+        env:
+          TARGET_FILE: ${{ inputs.target_file }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- "$TARGET_FILE"; then
+            echo "Değişiklik yok, commit atlandı."
+          else
+            git add "$TARGET_FILE"
+            git commit -m "Upgrade Reels engine to V6 (Age/Income Ladder, Hidden Cost Trap Math, Bar Race, 124 BPM beat)"
+            git push
+          fi
